@@ -1207,15 +1207,122 @@ const Render = (() => {
     </div>`;
   }
 
-  function importHome(d) {
+  function importHome(d = {}) {
+    const activeTab = d.tab || 'excel';
+    const targetDate = d.targetDate || '2026-10-15';
+    const geminiKey = d.geminiKey || (typeof localStorage !== 'undefined' ? localStorage.getItem('gemini_api_key') || '' : '');
+    const aiText = d.aiText || '';
+    const aiParsed = d.aiParsedStudents || null;
+
     return `
-    ${topbar('Import Excel', { back: true })}
+    ${topbar('Import Attendance', { back: true })}
     <div class="content">
-      <div class="card">
-        <p class="small muted">Select the attendance workbook (.xlsx). The importer reads sheet structure automatically — it does not rely on fixed row numbers, so it keeps working as your workbook grows.</p>
+      <div class="tabbar" style="margin-bottom:14px">
+        <button class="chip ${activeTab === 'excel' ? 'active' : ''}" data-action="switch-import-tab" data-tab="excel" style="font-weight:600">
+          📁 Excel Workbook
+        </button>
+        <button class="chip ${activeTab === 'ai' ? 'active' : ''}" data-action="switch-import-tab" data-tab="ai" style="font-weight:600">
+          🤖 AI Smart Import / Paste
+        </button>
+      </div>
+
+      ${activeTab === 'excel' ? `
+      <div class="card glow">
+        <div style="font-weight:700;font-size:15px;margin-bottom:4px">📥 Auto-Detect Attendance Workbook</div>
+        <p class="small muted" style="margin-top:0">
+          Select your <b>.xlsx</b> attendance workbook. The smart importer automatically recognizes:
+        </p>
+        <div class="small" style="line-height:1.6;margin-bottom:12px">
+          <div>✨ <b>MASTER ATTENDANCE</b> (Forenoon / Afternoon daily register from July to Oct 15)</div>
+          <div>✨ <b>Subject Sheets</b> (AMED, QCD, VAC, AMMV, etc.)</div>
+          <div>✨ <b>Class Timetable</b> (Period-by-period class schedule)</div>
+        </div>
+        <div style="background:rgba(103,232,249,0.08);border:1px solid rgba(103,232,249,0.25);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:12px;color:var(--text)">
+          💡 <i>Note:</i> Today's attendance (<b>15/10/2026</b>) recorded in Master Attendance is automatically populated for each subject on the timetable!
+        </div>
         <input type="file" id="import-file" accept=".xlsx,.xls" />
       </div>
       <div id="import-result"></div>
+      ` : `
+      <div class="card glow">
+        <div style="font-weight:700;font-size:15px;margin-bottom:4px">🤖 AI Smart Attendance Parser</div>
+        <p class="small muted" style="margin-top:0">
+          Paste WhatsApp attendance messages, copied spreadsheet cells, or absentee lists. AI will automatically match students and populate records.
+        </p>
+
+        <label style="margin-top:10px">Date of Attendance</label>
+        <input type="date" id="ai-target-date" value="${targetDate}" style="margin-bottom:10px" />
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;margin-bottom:4px">
+          <label style="margin:0">Attendance Text / Notice</label>
+          <span class="small muted" style="cursor:pointer;color:var(--accent)" data-action="ai-paste-sample">Insert Sample Notice</span>
+        </div>
+        <textarea id="ai-raw-text" rows="5" placeholder="Paste attendance notice or student list here... Examples:&#10;• WhatsApp: 'Absentees today: Karthick S, Nithish Kumar (AN)'&#10;• Spreadsheet row: '1  ANCY P  P  P'&#10;• 'Karthick absent full day, Nithish absent AN only'">${esc(aiText)}</textarea>
+
+        <div style="margin-top:10px">
+          <details style="font-size:12.5px;color:var(--text-dim);margin-bottom:10px">
+            <summary style="cursor:pointer;color:var(--accent);font-weight:600">⚙️ Optional: Gemini AI API Key (for advanced reasoning)</summary>
+            <div style="margin-top:8px">
+              <input type="password" id="ai-gemini-key" placeholder="Enter Google Gemini API Key" value="${esc(geminiKey)}" />
+              <div class="small muted" style="margin-top:4px">Stored locally on this device. Instant Smart NLP parser works without any key!</div>
+            </div>
+          </details>
+        </div>
+
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn primary block" data-action="ai-parse-smart">⚡ Smart Parse (Instant)</button>
+          <button class="btn block" data-action="ai-parse-gemini">🤖 Ask Gemini AI</button>
+        </div>
+      </div>
+
+      <div id="ai-parse-result">
+        ${aiParsed ? renderAIParsedPreview(aiParsed, targetDate) : ''}
+      </div>
+      `}
+    </div>`;
+  }
+
+  function renderAIParsedPreview(parsedStudents, targetDate) {
+    if (!parsedStudents || !parsedStudents.length) return '';
+    const total = parsedStudents.length;
+    const absents = parsedStudents.filter(s => s.fnStatus === 'A' || s.anStatus === 'A').length;
+    const presents = total - absents;
+
+    return `
+    <div class="card" style="margin-top:14px;border-left:4px solid var(--accent)">
+      <div class="row between" style="margin-bottom:8px">
+        <div style="font-weight:700;font-size:15px">Parsed Attendance Preview</div>
+        <span class="badge ${absents > 0 ? 'warn' : 'present'}">${presents} P &middot; ${absents} A</span>
+      </div>
+      <div class="small muted" style="margin-bottom:12px">
+        Date: <b>${fmtDate(targetDate)}</b> &bull; Click FN or AN chips to toggle status before committing:
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${parsedStudents.map((item, idx) => {
+          const s = item.student;
+          return `
+          <div class="mark-row" style="padding:8px 4px">
+            <div style="flex:1">
+              <div class="name" style="font-size:14px">${esc(s.name)}</div>
+              <div class="sub" style="font-size:12px">Roll No: ${esc(s.rollNo || '—')}</div>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="chip ${item.fnStatus === 'P' ? 'active' : ''}" style="margin:0;font-weight:700;${item.fnStatus === 'P' ? 'background:rgba(52,211,153,0.85);color:#06281d;' : 'background:rgba(248,113,113,0.85);color:#2a0c0c;'}" data-action="toggle-ai-session" data-idx="${idx}" data-session="FN">
+                FN: ${item.fnStatus}
+              </button>
+              <button class="chip ${item.anStatus === 'P' ? 'active' : ''}" style="margin:0;font-weight:700;${item.anStatus === 'P' ? 'background:rgba(52,211,153,0.85);color:#06281d;' : 'background:rgba(248,113,113,0.85);color:#2a0c0c;'}" data-action="toggle-ai-session" data-idx="${idx}" data-session="AN">
+                AN: ${item.anStatus}
+              </button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+
+      <div class="btn-row" style="margin-top:16px">
+        <button class="btn block" data-action="clear-ai-parse">Clear</button>
+        <button class="btn primary block" data-action="commit-ai-records">Commit ${total} Records &rarr;</button>
+      </div>
     </div>`;
   }
 
@@ -1231,6 +1338,13 @@ const Render = (() => {
       <div class="row between small" style="margin-bottom:4px"><span>Already up to date</span><b>${r.duplicatesPrevented}</b></div>
       <div class="row between small" style="margin-bottom:4px"><span>Records to update</span><b style="color:var(--warn)">${r.updatedRecords}</b></div>
       <div class="row between small" style="margin-bottom:4px"><span>Conflicts (manual vs import)</span><b style="color:${r.potentialConflicts?'var(--absent)':'inherit'}">${r.potentialConflicts}</b></div>
+      ${r.hasMasterSheet ? `
+      <div class="card" style="margin:10px 0;border-left:4px solid var(--accent);background:rgba(167,139,250,0.08)">
+        <div style="font-weight:700;color:var(--accent)">📋 Master Attendance Sheet Included</div>
+        <div class="small" style="margin-top:4px">
+          Forenoon &amp; Afternoon marks from <b>MASTER ATTENDANCE</b> are merged into individual subjects according to your timetable (including today: <b>15/10/2026</b>)!
+        </div>
+      </div>` : ''}
       ${r.detectedLeaves && r.detectedLeaves.length > 0 ? `
       <div class="card" style="margin:10px 0;border-left:4px solid var(--present);background:rgba(52,211,153,0.08)">
         <div style="font-weight:700;color:var(--present)">🍃 Explicit Leaves Recognized from Excel (${r.detectedLeaves.length})</div>
@@ -1386,7 +1500,7 @@ const Render = (() => {
     markHome, markPeriod, markSession,
     subjectsList, subjectDetail,
     lowAttendance, calendarHome, calendarDay,
-    reports, monthlyView, more, importHome, importPreview, importSuccess, backup, settings,
+    reports, monthlyView, more, importHome, importPreview, importSuccess, renderAIParsedPreview, backup, settings,
     imagePreviewModal, confirmModal, promptModal, marginBadge,
   };
 })();

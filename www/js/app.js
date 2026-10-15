@@ -20,6 +20,7 @@
   let markPeriodState = null;
   let markSessionState = null;
   let importState = null;
+  let importUIState = { tab: 'excel', targetDate: '2026-10-15', aiText: '', aiParsedStudents: null };
   let backupPending = false;
   let activeModalCanvas = null;
   let pendingModalResolve = null;
@@ -640,7 +641,7 @@
   }
 
   async function viewMore() { view().innerHTML = Render.more(); }
-  async function viewImport() { importState = null; view().innerHTML = Render.importHome(); }
+  async function viewImport() { importState = null; view().innerHTML = Render.importHome(importUIState); }
   async function viewBackup() { view().innerHTML = Render.backup(); }
   async function viewSettings() {
     view().innerHTML = Render.settings({
@@ -1309,6 +1310,146 @@ This cannot be undone.`,
       return;
     }
     if (action === 'import-done') { location.hash = '#/dashboard'; return; }
+
+    if (action === 'switch-import-tab') {
+      importUIState.tab = btn.dataset.tab || 'excel';
+      viewImport();
+      return;
+    }
+
+    if (action === 'ai-paste-sample') {
+      const ta = document.getElementById('ai-raw-text');
+      if (ta) {
+        ta.value = `Attendance for 15/10/2026\nForenoon Absentees:\nKarthick S\nAfternoon Absentees:\nKarthick S, Nithish Kumar R\nEveryone else present`;
+        importUIState.aiText = ta.value;
+      }
+      return;
+    }
+
+    if (action === 'ai-parse-smart') {
+      const dtInput = document.getElementById('ai-target-date');
+      const ta = document.getElementById('ai-raw-text');
+      const targetDate = dtInput ? dtInput.value : importUIState.targetDate;
+      const text = ta ? ta.value : importUIState.aiText;
+      if (!text || !text.trim()) {
+        showToast('Please paste attendance text first', 'error');
+        return;
+      }
+      importUIState.targetDate = targetDate;
+      importUIState.aiText = text;
+      const parsed = Importer.parseAIAttendanceText(text, { targetDate }, { students: cache.students, timetable: cache.timetable, subjects: cache.subjects });
+      importUIState.aiParsedStudents = parsed;
+      const resEl = document.getElementById('ai-parse-result');
+      if (resEl) {
+        resEl.innerHTML = Render.renderAIParsedPreview(parsed, targetDate);
+      }
+      showToast(`Parsed attendance for ${parsed.length} students.`, 'success');
+      return;
+    }
+
+    if (action === 'ai-parse-gemini') {
+      const dtInput = document.getElementById('ai-target-date');
+      const ta = document.getElementById('ai-raw-text');
+      const keyInput = document.getElementById('ai-gemini-key');
+      const targetDate = dtInput ? dtInput.value : importUIState.targetDate;
+      const text = ta ? ta.value : importUIState.aiText;
+      let apiKey = keyInput ? keyInput.value.trim() : '';
+      if (!apiKey && typeof localStorage !== 'undefined') {
+        apiKey = localStorage.getItem('gemini_api_key') || '';
+      }
+      if (!apiKey) {
+        apiKey = await openPromptModal({
+          title: 'Google Gemini API Key',
+          label: 'Enter your Gemini API key (free at aistudio.google.com):',
+          placeholder: 'AIzaSy...',
+          numeric: false,
+        });
+        if (apiKey && keyInput) keyInput.value = apiKey;
+      }
+      if (!apiKey) {
+        showToast('Gemini API key is required. (Or use Instant Smart Parse!)', 'error');
+        return;
+      }
+      if (typeof localStorage !== 'undefined') localStorage.setItem('gemini_api_key', apiKey);
+      if (!text || !text.trim()) {
+        showToast('Please paste attendance text first', 'error');
+        return;
+      }
+      showToast('Calling Gemini AI...', 'success');
+      try {
+        const rawJson = await Importer.callGeminiAI(apiKey, text, cache.students, targetDate);
+        const parsedMap = new Map();
+        cache.students.forEach(s => {
+          parsedMap.set(s.id, { student: s, fnStatus: 'P', anStatus: 'P', notes: '' });
+        });
+        for (const item of rawJson) {
+          const match = Norm.resolveStudent(item, cache.students) || Norm.resolveStudent(item.rollNo, cache.students);
+          if (match && parsedMap.has(match.id)) {
+            const entry = parsedMap.get(match.id);
+            if (item.fn) entry.fnStatus = item.fn.toUpperCase() === 'A' ? 'A' : 'P';
+            if (item.an) entry.anStatus = item.an.toUpperCase() === 'A' ? 'A' : 'P';
+          }
+        }
+        importUIState.aiParsedStudents = [...parsedMap.values()];
+        importUIState.targetDate = targetDate;
+        importUIState.aiText = text;
+        const resEl = document.getElementById('ai-parse-result');
+        if (resEl) {
+          resEl.innerHTML = Render.renderAIParsedPreview(importUIState.aiParsedStudents, targetDate);
+        }
+        showToast(`Gemini AI parsed ${importUIState.aiParsedStudents.length} students!`, 'success');
+      } catch (err) {
+        showToast('Gemini AI error: ' + err.message, 'error');
+      }
+      return;
+    }
+
+    if (action === 'toggle-ai-session') {
+      const idx = parseInt(btn.dataset.idx, 10);
+      const session = btn.dataset.session;
+      if (importUIState.aiParsedStudents && importUIState.aiParsedStudents[idx]) {
+        const item = importUIState.aiParsedStudents[idx];
+        if (session === 'FN') {
+          item.fnStatus = item.fnStatus === 'P' ? 'A' : 'P';
+        } else {
+          item.anStatus = item.anStatus === 'P' ? 'A' : 'P';
+        }
+        const resEl = document.getElementById('ai-parse-result');
+        if (resEl) {
+          resEl.innerHTML = Render.renderAIParsedPreview(importUIState.aiParsedStudents, importUIState.targetDate);
+        }
+      }
+      return;
+    }
+
+    if (action === 'clear-ai-parse') {
+      importUIState.aiParsedStudents = null;
+      const resEl = document.getElementById('ai-parse-result');
+      if (resEl) resEl.innerHTML = '';
+      return;
+    }
+
+    if (action === 'commit-ai-records') {
+      if (!importUIState.aiParsedStudents || !importUIState.aiParsedStudents.length) return;
+      const records = Importer.convertAIToAttendanceRecords(
+        importUIState.aiParsedStudents,
+        importUIState.targetDate,
+        cache.timetable,
+        cache.subjects
+      );
+      if (records.length === 0) {
+        showToast('No records to save.', 'error');
+        return;
+      }
+      await DB.putMany('attendance', records);
+      await Norm.cleanupAndMigrate(DB);
+      await loadCache();
+      if (window.SyncEngine) SyncEngine.autoSync();
+      showToast(`Saved ${records.length} attendance records for ${Render.fmtDate(importUIState.targetDate)}!`, 'success');
+      importUIState.aiParsedStudents = null;
+      location.hash = '#/dashboard';
+      return;
+    }
 
     if (action === 'export') { await exportAttendance(btn.dataset.format); return; }
     if (action === 'export-monthly') {

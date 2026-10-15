@@ -312,18 +312,168 @@ const Importer = (() => {
     return { records, students, dates: datesSeen, detectedLeaves: detectedSheetLeaves };
   }
 
-  const RESERVED_SHEET_RE = /^(timetable|timetable_new|sheet2|attendance\s*%|master attendance|sheet11)$/i;
+  const RESERVED_SHEET_RE = /^(timetable|timetable_new|sheet2|attendance\s*%|sheet11)$/i;
+  const DAYS_OF_WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  function detectMasterSheet(ws, sheetName) {
+    if (!ws) return null;
+    const nameIsMaster = !!(sheetName && /master\s*attendance|consolidated\s*attendance/i.test(sheetName.trim()));
+    const { r1, r2, c1, c2 } = sheetRange(ws);
+    for (let r = r1; r <= Math.min(r2 - 1, r1 + 6); r++) {
+      let hasSno = false, hasName = false;
+      for (let c = c1; c <= Math.min(c2, c1 + 5); c++) {
+        const v = normUp(cell(ws, r, c));
+        if (/^S\.?NO\.?$/i.test(v) || v === 'SL.NO') hasSno = true;
+        if (v === 'NAME' || v === 'STUDENT NAME') hasName = true;
+      }
+      let fnAnCount = 0;
+      for (let c = c1 + 2; c <= c2; c++) {
+        const v = normUp(cell(ws, r + 1, c));
+        if (v === 'FN' || v === 'AN') fnAnCount++;
+      }
+      if ((hasSno || hasName) && (nameIsMaster ? fnAnCount >= 2 : fnAnCount >= 4)) {
+        return { headerRow: r, sessionRow: r + 1, studentStartRow: r + 2, c1, c2 };
+      }
+    }
+    return null;
+  }
+
+  function parseMasterSheet(sheetName, ws, meta, timetableEntries = []) {
+    const { r2, c1, c2 } = sheetRange(ws);
+    const { headerRow, sessionRow, studentStartRow } = meta;
+
+    // Detect session columns (date in headerRow, session FN/AN in sessionRow)
+    const columns = [];
+    let lastDate = null;
+    for (let c = c1 + 2; c <= c2; c++) {
+      const hMeta = cellMeta(ws, headerRow, c);
+      const dVal = parseDateVal(cell(ws, headerRow, c), hMeta);
+      if (dVal) lastDate = dVal;
+
+      const sessionRaw = normUp(cell(ws, sessionRow, c));
+      if (sessionRaw === 'FN' || sessionRaw === 'AN') {
+        if (lastDate) {
+          columns.push({ col: c, date: lastDate, session: sessionRaw });
+        }
+      }
+    }
+
+    // Students
+    const students = [];
+    let emptyStreak = 0;
+    for (let r = studentStartRow; r <= r2; r++) {
+      const name = norm(cell(ws, r, c1 + 1));
+      const rollNo = cell(ws, r, c1);
+      if (!name) {
+        emptyStreak++;
+        if (emptyStreak > 5) break;
+        continue;
+      }
+      emptyStreak = 0;
+      students.push({ row: r, name: normName(name), rollNo: rollNo !== undefined ? String(rollNo) : '' });
+    }
+
+    const records = [];
+    const datesSeen = new Set();
+    const detectedLeaves = new Map();
+
+    for (const colDef of columns) {
+      const iso = isoDate(colDef.date);
+      const dayName = DAYS_OF_WEEK[colDef.date.getDay()];
+
+      // Applicable timetable entries for this session
+      const applicableEntries = timetableEntries.filter(e => {
+        if (!e.day || e.day.toLowerCase() !== dayName.toLowerCase()) return false;
+        if (colDef.session === 'FN' && e.period <= 4) return true;
+        if (colDef.session === 'AN' && e.period >= 5) return true;
+        return false;
+      });
+
+      // Filter: only process column if at least one student has valid attendance 'P' or 'A'
+      // This automatically ignores future empty columns and blank holiday/weekend columns
+      let hasMarks = false;
+      for (const stu of students) {
+        const raw = normUp(cell(ws, stu.row, colDef.col));
+        if (raw === 'P' || raw === 'A') {
+          hasMarks = true;
+          break;
+        } else {
+          const rawCell = norm(cell(ws, stu.row, colDef.col));
+          if (/LEAVE|HOLIDAY|OFF|CL|OD|EXAM|NO\s*CLASS\b/i.test(rawCell)) {
+            if (!detectedLeaves.has(iso)) detectedLeaves.set(iso, rawCell);
+          }
+        }
+      }
+      if (!hasMarks) continue;
+
+      datesSeen.add(iso);
+
+      for (const stu of students) {
+        const raw = normUp(cell(ws, stu.row, colDef.col));
+        if (raw !== 'P' && raw !== 'A') continue;
+
+        if (applicableEntries.length > 0) {
+          for (const tt of applicableEntries) {
+            records.push({
+              nameKey: nameKey(stu.name),
+              displayName: stu.name,
+              rollNo: stu.rollNo,
+              date: iso,
+              period: tt.period,
+              subjectCode: tt.code || 'CLASS',
+              status: raw,
+              fromMaster: true,
+            });
+          }
+        } else {
+          // If no timetable entry found for this day/period, create session record
+          records.push({
+            nameKey: nameKey(stu.name),
+            displayName: stu.name,
+            rollNo: stu.rollNo,
+            date: iso,
+            period: colDef.session === 'FN' ? 1 : 5,
+            subjectCode: 'CLASS',
+            status: raw,
+            fromMaster: true,
+          });
+        }
+      }
+    }
+
+    return { records, students, dates: datesSeen, detectedLeaves };
+  }
 
   function analyze(wb) {
     const timetable = findTimetableSheet(wb);
     const subjectSheets = [];
     const unrecognized = [];
     const allDetectedLeaves = new Map(); // iso -> { date, reason, type }
+    let masterData = null;
 
     for (const name of wb.SheetNames) {
       if (RESERVED_SHEET_RE.test(name.trim())) continue;
       if (timetable.sheetName === name) continue;
       const ws = wb.Sheets[name];
+
+      // Check for Master Attendance sheet
+      const masterMeta = detectMasterSheet(ws, name);
+      if (masterMeta) {
+        masterData = parseMasterSheet(name, ws, masterMeta, timetable.entries || []);
+        if (masterData.detectedLeaves) {
+          for (const [dt, reason] of masterData.detectedLeaves.entries()) {
+            const isGovt = /GOVT|GOVERNMENT/i.test(reason);
+            const isCollege = /COLLEGE/i.test(reason);
+            const isExam = /EXAM|TEST/i.test(reason);
+            const type = isGovt ? 'GOVERNMENT_HOLIDAY' : isCollege ? 'COLLEGE_HOLIDAY' : isExam ? 'INTERNAL_EXAM' : 'CLASS_LEAVE';
+            if (!allDetectedLeaves.has(dt)) {
+              allDetectedLeaves.set(dt, { date: dt, reason, type });
+            }
+          }
+        }
+        continue;
+      }
+
       const meta = detectSubjectSheet(ws);
       if (!meta) { unrecognized.push(name); continue; }
       const parsed = parseSubjectSheet(name, ws, meta);
@@ -345,7 +495,78 @@ const Importer = (() => {
       subjectSheets.push({ sheetName: name, code: name.trim(), ...parsed });
     }
 
-    return { timetable, subjectSheets, unrecognized, detectedLeaves: [...allDetectedLeaves.values()] };
+    // Merge Master Attendance data if present
+    if (masterData && masterData.records.length > 0) {
+      if (subjectSheets.length > 0) {
+        // Map of existing subject records: key -> true
+        const existingSubjectKeys = new Set();
+        for (const sheet of subjectSheets) {
+          for (const rec of sheet.records) {
+            const canonSubj = (typeof Norm !== 'undefined' && Norm.resolveSubjectCode)
+              ? Norm.resolveSubjectCode(rec.subjectCode, [], timetable.entries)
+              : normCode(rec.subjectCode);
+            const k = `${rec.nameKey}|${rec.date}|${rec.period}|${canonSubj}`;
+            existingSubjectKeys.add(k);
+          }
+        }
+
+        // Add any master record that wasn't marked in subject sheets (e.g. today 2026-10-15!)
+        const targetSheetMap = new Map();
+        for (const sheet of subjectSheets) {
+          const canonSubj = (typeof Norm !== 'undefined' && Norm.resolveSubjectCode)
+            ? Norm.resolveSubjectCode(sheet.code, [], timetable.entries)
+            : normCode(sheet.code);
+          targetSheetMap.set(canonSubj, sheet);
+        }
+
+        for (const mRec of masterData.records) {
+          const canonSubj = (typeof Norm !== 'undefined' && Norm.resolveSubjectCode)
+            ? Norm.resolveSubjectCode(mRec.subjectCode, [], timetable.entries)
+            : normCode(mRec.subjectCode);
+          const k = `${mRec.nameKey}|${mRec.date}|${mRec.period}|${canonSubj}`;
+          if (!existingSubjectKeys.has(k)) {
+            existingSubjectKeys.add(k);
+            let targetSheet = targetSheetMap.get(canonSubj);
+            if (!targetSheet) {
+              targetSheet = {
+                sheetName: canonSubj,
+                code: canonSubj,
+                records: [],
+                students: masterData.students,
+                dates: new Set(),
+              };
+              targetSheetMap.set(canonSubj, targetSheet);
+              subjectSheets.push(targetSheet);
+            }
+            targetSheet.records.push(mRec);
+            targetSheet.dates.add(mRec.date);
+          }
+        }
+      } else {
+        // Only Master Attendance was present! Partition by subjectCode
+        const bySubject = new Map();
+        for (const mRec of masterData.records) {
+          const code = mRec.subjectCode || 'CLASS';
+          if (!bySubject.has(code)) {
+            bySubject.set(code, {
+              sheetName: code,
+              code: code,
+              records: [],
+              students: masterData.students,
+              dates: new Set(),
+            });
+          }
+          const s = bySubject.get(code);
+          s.records.push(mRec);
+          s.dates.add(mRec.date);
+        }
+        for (const s of bySubject.values()) {
+          subjectSheets.push(s);
+        }
+      }
+    }
+
+    return { timetable, subjectSheets, unrecognized, detectedLeaves: [...allDetectedLeaves.values()], hasMasterSheet: !!masterData };
   }
 
   // ---- Merge plan against existing DB -----------------------------------
@@ -627,5 +848,245 @@ const Importer = (() => {
     return XLSX.read(buf, { type: 'array', cellDates: false });
   }
 
-  return { analyze, buildImportPlan, commitImport, readWorkbookFromFile, nameKey, normCode };
+  // ---- AI / Smart Text Attendance Parsing --------------------------------
+  function matchStudentForAI(str, studentList) {
+    if (!str || !studentList || !studentList.length) return null;
+    const clean = String(str).trim().toUpperCase();
+    if (clean.length === 0) return null;
+
+    // 1. Exact rollNo match
+    const byRoll = studentList.find(s => s.rollNo && String(s.rollNo).trim() === clean);
+    if (byRoll) return byRoll;
+
+    if (clean.length < 2) return null;
+
+    // 2. Exact name match
+    const byName = studentList.find(s => s.name && s.name.toUpperCase().trim() === clean);
+    if (byName) return byName;
+
+    // 3. Name without spaces / special chars
+    const cleanKey = clean.replace(/[^A-Z0-9]/g, '');
+    const byCleanKey = studentList.find(s => s.name && s.name.toUpperCase().replace(/[^A-Z0-9]/g, '') === cleanKey);
+    if (byCleanKey) return byCleanKey;
+
+    // 4. Significant words match (words of length >= 3)
+    const queryWords = clean.split(/[^A-Z0-9]+/).filter(w => w.length >= 3);
+    if (queryWords.length > 0) {
+      let bestMatch = null;
+      let maxHits = 0;
+      for (const stu of studentList) {
+        if (!stu.name) continue;
+        const sWords = stu.name.toUpperCase().split(/[^A-Z0-9]+/).filter(w => w.length >= 3);
+        const hits = queryWords.filter(qw => sWords.some(sw => sw === qw || sw.startsWith(qw) || qw.startsWith(sw))).length;
+        if (hits > maxHits) {
+          maxHits = hits;
+          bestMatch = stu;
+        }
+      }
+      if (bestMatch && maxHits >= 1) {
+        return bestMatch;
+      }
+    }
+    return null;
+  }
+
+  function parseAIAttendanceText(text, options = {}, context = {}) {
+    const studentList = context.students || [];
+    const lines = (text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    const parsedStudents = new Map(); // studentId -> { student, fnStatus, anStatus, notes }
+    studentList.forEach(s => {
+      parsedStudents.set(s.id, { student: s, fnStatus: 'P', anStatus: 'P', notes: '' });
+    });
+
+    let currentScope = 'ALL'; // 'FN' | 'AN' | 'ALL'
+    let isAbsentList = false;
+    let isPresentList = false;
+
+    for (const line of lines) {
+      const up = line.toUpperCase();
+
+      if (/FORENOON|\bFN\b|MORNING/i.test(up) && !/\b(P|A)\b/.test(up.slice(0, 3))) {
+        currentScope = 'FN';
+      } else if (/AFTERNOON|\bAN\b|EVENING/i.test(up) && !/\b(P|A)\b/.test(up.slice(0, 3))) {
+        currentScope = 'AN';
+      } else if (/FULL\s*DAY|WHOLE\s*DAY/i.test(up)) {
+        currentScope = 'ALL';
+      }
+
+      if (/ABSENT|ABSENTEES|OD|LEAVE/i.test(up)) {
+        isAbsentList = true;
+        isPresentList = false;
+      } else if (/PRESENT|ATTENDED/i.test(up)) {
+        isPresentList = true;
+        isAbsentList = false;
+      }
+
+      // Check tabular format (tab, pipe, comma)
+      const parts = line.split(/[\t,|]+/).map(p => p.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        let matched = null;
+        const statusTokens = [];
+        for (const p of parts) {
+          const m = matchStudentForAI(p, studentList);
+          if (m && !matched) {
+            matched = m;
+          } else if (/^[PA]$/i.test(p) || /PRESENT|ABSENT/i.test(p)) {
+            statusTokens.push(/P/i.test(p) ? 'P' : 'A');
+          }
+        }
+        if (matched) {
+          const item = parsedStudents.get(matched.id);
+          if (item) {
+            if (statusTokens.length >= 2) {
+              item.fnStatus = statusTokens[0];
+              item.anStatus = statusTokens[1];
+            } else if (statusTokens.length === 1) {
+              if (currentScope === 'FN') item.fnStatus = statusTokens[0];
+              else if (currentScope === 'AN') item.anStatus = statusTokens[0];
+              else { item.fnStatus = statusTokens[0]; item.anStatus = statusTokens[0]; }
+            }
+          }
+          continue;
+        }
+      }
+
+      // Check list format (e.g. "Absentees: Karthick S, Nithish Kumar (AN)")
+      const cleanTokens = line.replace(/^(ABSENT(EES)?|PRESENT|LEAVE|OD):?/i, '').split(/[,;&]+/).map(t => t.trim()).filter(Boolean);
+      for (const token of cleanTokens) {
+        let tokScope = currentScope;
+        if (/\(FN\)|\bFN\b/i.test(token)) tokScope = 'FN';
+        if (/\(AN\)|\bAN\b/i.test(token)) tokScope = 'AN';
+
+        const stripped = token.replace(/\(FN\)|\(AN\)|\bFN\b|\bAN\b/gi, '').trim();
+        const matched = matchStudentForAI(stripped, studentList);
+        if (matched) {
+          const item = parsedStudents.get(matched.id);
+          if (item) {
+            const status = isAbsentList ? 'A' : (isPresentList ? 'P' : 'A');
+            if (tokScope === 'FN') item.fnStatus = status;
+            else if (tokScope === 'AN') item.anStatus = status;
+            else { item.fnStatus = status; item.anStatus = status; }
+          }
+        }
+      }
+    }
+
+    return [...parsedStudents.values()];
+  }
+
+  async function callGeminiAI(apiKey, text, studentsList, targetDate) {
+    if (!apiKey) throw new Error('Gemini API key is required');
+    const roster = studentsList.map(s => `${s.rollNo || ''} - ${s.name}`).join('\n');
+    const prompt = `You are an accurate attendance assistant.
+Target Date: ${targetDate}.
+Class Roster:
+${roster}
+
+The user provided the following raw attendance text or notice:
+"""
+${text}
+"""
+
+Instructions:
+Determine the attendance status for each student in the class for Forenoon (FN) and Afternoon (AN).
+Assume present (P) unless stated as absent (A), on leave, OD, or missing.
+Respond ONLY with a JSON array in this exact schema, no markdown wrapping, no explanation:
+[
+  { "rollNo": "1", "name": "ANCY P", "fn": "P", "an": "P" }
+]`;
+
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+      }),
+    });
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`Gemini API error (${res.status}): ${errBody}`);
+    }
+    const data = await res.json();
+    const replyText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!replyText) throw new Error('Empty response from Gemini API');
+    return JSON.parse(replyText);
+  }
+
+  function convertAIToAttendanceRecords(aiParsedStudents, targetDate, timetableEntries = [], existingSubjects = []) {
+    const normDate = (typeof Norm !== 'undefined' && Norm.date) ? Norm.date(targetDate) : targetDate;
+    const [y, m, d] = normDate.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const dayName = DAYS_OF_WEEK[dt.getDay()];
+
+    const dayEntries = timetableEntries.filter(e => e.day && e.day.toLowerCase() === dayName.toLowerCase());
+    const records = [];
+
+    for (const item of aiParsedStudents) {
+      const stu = item.student;
+      const sId = stu.id || ((typeof Norm !== 'undefined' && Norm.studentId) ? Norm.studentId(stu.name) : stu.name);
+
+      if (dayEntries.length > 0) {
+        for (const entry of dayEntries) {
+          const status = entry.period <= 4 ? (item.fnStatus || 'P') : (item.anStatus || 'P');
+          const subCode = (typeof Norm !== 'undefined' && Norm.resolveSubjectCode)
+            ? Norm.resolveSubjectCode(entry.code, existingSubjects, timetableEntries)
+            : entry.code;
+          const period = (typeof Norm !== 'undefined' && Norm.period) ? Norm.period(entry.period) : entry.period;
+          const key = (typeof Norm !== 'undefined' && Norm.makeKey)
+            ? Norm.makeKey(sId, normDate, period, subCode)
+            : `${sId}_${normDate}_${period}_${subCode}`;
+
+          records.push({
+            key,
+            studentId: sId,
+            date: normDate,
+            period,
+            subjectCode: subCode,
+            status,
+            source: 'manual',
+            locked: true,
+            note: 'Imported via AI Smart Paste',
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      } else {
+        for (const [period, status] of [[1, item.fnStatus || 'P'], [5, item.anStatus || 'P']]) {
+          const key = (typeof Norm !== 'undefined' && Norm.makeKey)
+            ? Norm.makeKey(sId, normDate, period, 'CLASS')
+            : `${sId}_${normDate}_${period}_CLASS`;
+          records.push({
+            key,
+            studentId: sId,
+            date: normDate,
+            period,
+            subjectCode: 'CLASS',
+            status,
+            source: 'manual',
+            locked: true,
+            note: 'Imported via AI Smart Paste',
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+    return records;
+  }
+
+  return {
+    analyze,
+    buildImportPlan,
+    commitImport,
+    readWorkbookFromFile,
+    nameKey,
+    normCode,
+    detectMasterSheet,
+    parseMasterSheet,
+    parseAIAttendanceText,
+    callGeminiAI,
+    convertAIToAttendanceRecords,
+  };
 })();
+
