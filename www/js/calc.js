@@ -87,7 +87,7 @@ const Calc = (() => {
       if (!r || (r.status !== 'P' && r.status !== 'A')) continue;
       const key = (typeof Norm !== 'undefined' && Norm.makeKey)
         ? Norm.makeKey(r.studentId, r.date, r.period, r.subjectCode)
-        : `${(r.studentId || '').toLowerCase()}|${r.date}|${r.period}|${(r.subjectCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '')}`;
+        : `${(r.studentId || '').toLowerCase()}|${r.date}|${r.period}|${(r.subjectCode || '').toUpperCase().replace(/[^A-Z0-9&]/g, '')}`;
 
       const existing = map.get(key);
       if (!existing) {
@@ -125,7 +125,9 @@ const Calc = (() => {
 
       // Normalize studentId and subjectCode for uniform grouping
       const sId = (typeof Norm !== 'undefined' && Norm.studentId) ? Norm.studentId(r.studentId) : r.studentId;
-      const subCode = (typeof Norm !== 'undefined' && Norm.subjectCode) ? Norm.subjectCode(r.subjectCode) : r.subjectCode;
+      let subCode = (typeof Norm !== 'undefined' && Norm.subjectCode) ? Norm.subjectCode(r.subjectCode) : r.subjectCode;
+      if (subCode === 'GDT') subCode = 'GD&T';
+      else if (subCode === 'RMIPR') subCode = 'RM&IPR';
 
       if (!byStudent.has(sId)) byStudent.set(sId, { p: 0, a: 0, subjects: new Map() });
       const st = byStudent.get(sId);
@@ -205,10 +207,22 @@ const Calc = (() => {
   }
 
   function subjectSummary(stats, code, target = 75, allocatedPeriods = {}) {
-    const su = stats.bySubject.get(code);
-    const conducted = stats.conductedBySubject?.get(code)?.size || 0;
-    // Quota is a per-subject property only — no class-wide/default fallback.
-    const allocated = allocatedPeriods[code] || 0;
+    const normCode = (typeof Norm !== 'undefined' && Norm.subjectCode) ? Norm.subjectCode(code) : code;
+    const alphaCode = (typeof Norm !== 'undefined' && Norm.codeAlpha) ? Norm.codeAlpha(code) : String(code || '').replace(/[^A-Z0-9]/g, '');
+    let su = stats.bySubject.get(code) || stats.bySubject.get(normCode) || stats.bySubject.get(alphaCode);
+    if (!su && (code === 'GDT' || code === 'GD&T')) su = stats.bySubject.get('GD&T') || stats.bySubject.get('GDT');
+    if (!su && (code === 'RMIPR' || code === 'RM&IPR')) su = stats.bySubject.get('RM&IPR') || stats.bySubject.get('RMIPR');
+
+    let conducted = stats.conductedBySubject?.get(code)?.size ||
+                    stats.conductedBySubject?.get(normCode)?.size ||
+                    stats.conductedBySubject?.get(alphaCode)?.size || 0;
+    if (!conducted && (code === 'GDT' || code === 'GD&T')) conducted = stats.conductedBySubject?.get('GD&T')?.size || stats.conductedBySubject?.get('GDT')?.size || 0;
+    if (!conducted && (code === 'RMIPR' || code === 'RM&IPR')) conducted = stats.conductedBySubject?.get('RM&IPR')?.size || stats.conductedBySubject?.get('RMIPR')?.size || 0;
+
+    // Quota is a per-subject property only — check all code variants
+    const allocated = allocatedPeriods[code] || allocatedPeriods[normCode] || allocatedPeriods[alphaCode] ||
+                     (code === 'GDT' || code === 'GD&T' ? (allocatedPeriods['GD&T'] || allocatedPeriods['GDT']) : 0) ||
+                     (code === 'RMIPR' || code === 'RM&IPR' ? (allocatedPeriods['RM&IPR'] || allocatedPeriods['RMIPR']) : 0) || 0;
     if (!su) {
       return {
         code,
@@ -502,6 +516,130 @@ const Calc = (() => {
     });
   }
 
+  // ---- Individual Student Absence Log & Detailed Breakdown --------------
+  function studentAbsenceLog(records, studentId, studentList = [], academicCalendar = {}, subjectsMap = {}) {
+    const deduped = deduplicateRecords(records || []);
+    const studentRecords = deduped.filter((r) => {
+      const d = (typeof Norm !== 'undefined' && Norm.date) ? Norm.date(r.date) : r.date;
+      const ev = academicCalendar && academicCalendar[d];
+      if (ev && typeof Norm !== 'undefined' && Norm.isNoClassDay(ev.type || ev)) return false;
+      return (typeof Norm !== 'undefined' && Norm.isSameStudent)
+        ? Norm.isSameStudent(r.studentId, studentId, studentList)
+        : (r.studentId === studentId);
+    });
+
+    const byDate = new Map();
+    for (const r of studentRecords) {
+      const d = (typeof Norm !== 'undefined' && Norm.date) ? Norm.date(r.date) : r.date;
+      if (!byDate.has(d)) byDate.set(d, { present: [], absent: [] });
+      if (r.status === 'P') byDate.get(d).present.push(r);
+      else if (r.status === 'A') byDate.get(d).absent.push(r);
+    }
+
+    const absentDates = [];
+    const subjectAbsenceMap = new Map();
+    const monthAbsenceMap = new Map();
+
+    for (const [dt, dayData] of byDate.entries()) {
+      if (dayData.absent.length === 0) continue;
+
+      const dayAbsents = dayData.absent.sort((a, b) => {
+        const pa = (typeof Norm !== 'undefined' && Norm.period) ? Norm.period(a.period) : (parseInt(a.period, 10) || 0);
+        const pb = (typeof Norm !== 'undefined' && Norm.period) ? Norm.period(b.period) : (parseInt(b.period, 10) || 0);
+        return pa - pb;
+      });
+
+      const totalConductedOnDay = dayData.present.length + dayData.absent.length;
+      const isFullDay = dayData.present.length === 0 && totalConductedOnDay > 0;
+      const isFN = dayAbsents.every(r => {
+        const p = (typeof Norm !== 'undefined' && Norm.period) ? Norm.period(r.period) : parseInt(r.period, 10);
+        return p <= 4;
+      });
+      const isAN = dayAbsents.every(r => {
+        const p = (typeof Norm !== 'undefined' && Norm.period) ? Norm.period(r.period) : parseInt(r.period, 10);
+        return p >= 5;
+      });
+
+      let sessionType = isFullDay ? 'FULL_DAY' : isFN ? 'FORENOON' : isAN ? 'AFTERNOON' : 'PARTIAL';
+      let sessionLabel = isFullDay ? 'Full Day' : isFN ? 'Forenoon (FN)' : isAN ? 'Afternoon (AN)' : 'Partial Day';
+
+      const periods = dayAbsents.map(r => {
+        const p = (typeof Norm !== 'undefined' && Norm.period) ? Norm.period(r.period) : parseInt(r.period, 10);
+        const subCode = (typeof Norm !== 'undefined' && Norm.subjectCode) ? Norm.subjectCode(r.subjectCode) : r.subjectCode;
+        const subName = subjectsMap[subCode] || subjectsMap[r.subjectCode] || subCode;
+        subjectAbsenceMap.set(subCode, (subjectAbsenceMap.get(subCode) || 0) + 1);
+        return {
+          period: p,
+          subjectCode: subCode,
+          subjectName: subName,
+          key: r.key,
+          note: r.note || '',
+        };
+      });
+
+      const mKey = dt.slice(0, 7);
+      if (!monthAbsenceMap.has(mKey)) monthAbsenceMap.set(mKey, { periods: 0, days: 0 });
+      const mEntry = monthAbsenceMap.get(mKey);
+      mEntry.periods += periods.length;
+      mEntry.days += 1;
+
+      let dayName = '';
+      try {
+        const [y, m, dNum] = dt.split('-').map(Number);
+        const D_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        dayName = D_NAMES[new Date(y, m - 1, dNum).getDay()] || '';
+      } catch (e) {}
+
+      absentDates.push({
+        date: dt,
+        dayName,
+        monthKey: mKey,
+        sessionType,
+        sessionLabel,
+        isFullDay,
+        totalConducted: totalConductedOnDay,
+        absentCount: periods.length,
+        periods,
+      });
+    }
+
+    absentDates.sort((a, b) => b.date.localeCompare(a.date));
+
+    const totalAbsentPeriods = absentDates.reduce((acc, d) => acc + d.absentCount, 0);
+    const totalAbsentDays = absentDates.length;
+    const fullDaysCount = absentDates.filter(d => d.isFullDay).length;
+    const halfDaysCount = absentDates.filter(d => d.sessionType === 'FORENOON' || d.sessionType === 'AFTERNOON').length;
+    const partialDaysCount = absentDates.filter(d => d.sessionType === 'PARTIAL').length;
+
+    const bySubject = [...subjectAbsenceMap.entries()].map(([code, count]) => ({
+      code,
+      name: subjectsMap[code] || code,
+      count,
+    })).sort((a, b) => b.count - a.count);
+
+    const byMonth = [...monthAbsenceMap.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([mKey, v]) => {
+      const [y, m] = mKey.split('-').map(Number);
+      const label = `${MONTH_NAMES[m - 1] || mKey} ${y}`;
+      return {
+        key: mKey,
+        label,
+        periods: v.periods,
+        days: v.days,
+      };
+    });
+
+    return {
+      totalAbsentPeriods,
+      totalAbsentDays,
+      fullDaysCount,
+      halfDaysCount,
+      partialDaysCount,
+      absentDates,
+      bySubject,
+      byMonth,
+    };
+  }
+
   return {
     buildStats,
     studentOverall,
@@ -513,6 +651,7 @@ const Calc = (() => {
     allMonthlyStats,
     studentMonthlyStats,
     subjectMonthlyStats,
+    studentAbsenceLog,
     MONTH_NAMES,
     MONTH_NAMES_SHORT,
     pct,

@@ -22,6 +22,10 @@ const Norm = (() => {
   }
 
   function codeClean(v) {
+    return str(v).toUpperCase().replace(/[^A-Z0-9&]/g, '');
+  }
+
+  function codeAlpha(v) {
     return str(v).toUpperCase().replace(/[^A-Z0-9]/g, '');
   }
 
@@ -306,6 +310,10 @@ const Norm = (() => {
     const codeB = codeClean(b);
     if (codeA && codeB && codeA === codeB) return true;
 
+    const alphaA = codeAlpha(a);
+    const alphaB = codeAlpha(b);
+    if (alphaA && alphaB && alphaA === alphaB) return true;
+
     const normA = upperClean(a);
     const normB = upperClean(b);
     if (normA && normB && normA === normB) return true;
@@ -322,6 +330,7 @@ const Norm = (() => {
     const qStr = str(query);
     if (!qStr) return '';
     const qClean = codeClean(qStr);
+    const qAlpha = codeAlpha(qStr);
     const qUpper = upperClean(qStr);
 
     // 1. Direct code match in subjects list
@@ -332,7 +341,15 @@ const Norm = (() => {
     const byTtCode = timetableList.find((t) => codeClean(t.code) === qClean);
     if (byTtCode) return byTtCode.code;
 
-    // 3. Exact name match in subjects list
+    // 3. Alphanumeric match (e.g. 'GDT' matches 'GD&T', 'RMIPR' matches 'RM&IPR')
+    if (qAlpha) {
+      const byAlphaSub = subjectsList.find((s) => codeAlpha(s.code) === qAlpha);
+      if (byAlphaSub) return byAlphaSub.code;
+      const byAlphaTt = timetableList.find((t) => codeAlpha(t.code) === qAlpha);
+      if (byAlphaTt) return byAlphaTt.code;
+    }
+
+    // 4. Exact name match in subjects list
     const byName = subjectsList.find((s) => upperClean(s.name) === qUpper);
     if (byName) return byName.code;
 
@@ -448,6 +465,9 @@ const Norm = (() => {
 
       // Group by canonical identity
       const groups = new Map();
+      const toDelete = [];
+      let ghostCount = 0;
+
       for (const rec of allAttendance) {
         if (!rec) continue;
         const normSt = resolveStudent(rec.studentId, allStudents);
@@ -456,6 +476,26 @@ const Norm = (() => {
         const canonPeriod = period(rec.period);
         const canonSubj = resolveSubjectCode(rec.subjectCode, allSubjects, allTimetable);
         const canonKey = makeKey(canonStudentId, canonDate, canonPeriod, canonSubj);
+
+        // Check if this record is a ghost overlapping record from wrong timetable version
+        if (canonDate && canonDate < '2026-07-10') {
+          const [y, m, d] = canonDate.split('-').map(Number);
+          const dayOfWeek = new Date(y, m - 1, d).getDay();
+          let isGhost = false;
+          if (dayOfWeek === 4) { // Thursday: Old timetable was AMED on P1 & P2, LIBRARY on P5
+            if (canonPeriod === 1 && canonSubj !== 'AMED') isGhost = true;
+            else if (canonPeriod === 2 && canonSubj !== 'AMED') isGhost = true;
+            else if (canonPeriod === 5 && (canonSubj === 'AMED' || /AMED|23EDFC02/i.test(canonSubj))) isGhost = true;
+          } else if (dayOfWeek === 5) { // Friday: Old timetable was SEMINAR on P3
+            if (canonPeriod === 3 && (canonSubj === 'AMED' || /AMED|23EDFC02/i.test(canonSubj))) isGhost = true;
+          }
+          if (isGhost) {
+            toDelete.push(rec.key);
+            if (rec.key !== canonKey) toDelete.push(canonKey);
+            ghostCount++;
+            continue;
+          }
+        }
 
         if (!groups.has(canonKey)) groups.set(canonKey, []);
         groups.get(canonKey).push({
@@ -469,7 +509,6 @@ const Norm = (() => {
       }
 
       const toPut = [];
-      const toDelete = [];
       let duplicatesRemoved = 0;
       let migrated = 0;
 
@@ -503,7 +542,7 @@ const Norm = (() => {
         }
       }
 
-      // Batch delete old keys
+      // Batch delete old keys and ghost keys
       for (const oldKey of toDelete) {
         await dbInstance.del('attendance', oldKey);
       }
@@ -511,6 +550,37 @@ const Norm = (() => {
       // Batch put canonical records
       if (toPut.length > 0) {
         await dbInstance.putMany('attendance', toPut);
+      }
+
+      // Ensure both old and new timetable versions exist in DB
+      try {
+        if (allTimetable && allTimetable.length > 0) {
+          const hasOld = allTimetable.some(e => e.version === 'old');
+          if (!hasOld) {
+            const updatedNew = allTimetable.map(e => ({
+              ...e,
+              version: 'new',
+              effectiveFrom: '2026-07-10',
+              effectiveUntil: null,
+            }));
+            const generatedOld = allTimetable.map(e => {
+              const clone = { ...e, version: 'old', effectiveFrom: '2026-07-01', effectiveUntil: '2026-07-09' };
+              delete clone.id;
+              if (clone.day === 'Thursday') {
+                if (clone.period === 1) { clone.code = 'AMED'; clone.subject = 'Applied Mathematics for Engineering Design'; }
+                else if (clone.period === 2) { clone.code = 'AMED'; clone.subject = 'Applied Mathematics for Engineering Design'; }
+                else if (clone.period === 5) { clone.code = 'LIBRARY'; clone.subject = 'Library'; }
+              } else if (clone.day === 'Friday') {
+                if (clone.period === 3) { clone.code = 'SEMINAR'; clone.subject = 'Seminar'; }
+              }
+              return clone;
+            });
+            await dbInstance.clearStore('timetable');
+            await dbInstance.putMany('timetable', [...generatedOld, ...updatedNew]);
+          }
+        }
+      } catch (ttErr) {
+        console.warn('Timetable version migration error:', ttErr);
       }
 
       // Purge any bogus leave entries erroneously created from blank merged cells in Excel
@@ -530,7 +600,7 @@ const Norm = (() => {
         }
       } catch (_) {}
 
-      return { duplicatesRemoved, migrated, totalCanonical: toPut.length };
+      return { duplicatesRemoved, migrated, ghostsRemoved: ghostCount, totalCanonical: toPut.length };
     } catch (err) {
       console.warn('Attendance cleanup error:', err);
       return { error: err };
@@ -573,6 +643,60 @@ const Norm = (() => {
     return CALENDAR_TYPES[code] || CALENDAR_TYPES.NORMAL;
   }
 
+  // ---- Timetable Versioning Helpers --------------------------------
+  const DAYS_OF_WEEK = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  function getTimetableForDate(dateVal, allTimetableEntries = []) {
+    if (!allTimetableEntries || !allTimetableEntries.length) return [];
+    const dateStr = dateVal ? date(dateVal) : '';
+    let dayName = '';
+    if (dateStr) {
+      const [y, m, d] = dateStr.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      dayName = DAYS_OF_WEEK[dt.getDay()];
+    }
+
+    const hasVersions = allTimetableEntries.some(e => e.version || e.effectiveFrom || e.effectiveUntil);
+    let candidateEntries = allTimetableEntries;
+
+    if (hasVersions) {
+      if (dateStr && dateStr < '2026-07-10') {
+        const oldOnly = allTimetableEntries.filter(e => e.version === 'old' || (e.effectiveUntil && e.effectiveUntil <= '2026-07-09'));
+        if (oldOnly.length > 0) candidateEntries = oldOnly;
+      } else {
+        const newOnly = allTimetableEntries.filter(e => e.version === 'new' || (!e.effectiveUntil && (e.effectiveFrom == null || e.effectiveFrom >= '2026-07-10')));
+        if (newOnly.length > 0) candidateEntries = newOnly;
+      }
+    }
+
+    if (dayName) {
+      candidateEntries = candidateEntries.filter(e => e.day && e.day.toLowerCase() === dayName.toLowerCase());
+    }
+
+    // Deduplicate by period
+    const byPeriod = new Map();
+    for (const e of candidateEntries) {
+      if (!byPeriod.has(e.period)) {
+        byPeriod.set(e.period, e);
+      }
+    }
+    return [...byPeriod.values()].sort((a, b) => a.period - b.period);
+  }
+
+  // ---- Student Attendance Order Sorting ----------------------------
+  // Sorts students by their numeric roll number / attendance order (e.g. 1, 2, ..., 11)
+  function sortStudents(studentsList = []) {
+    if (!studentsList || !studentsList.length) return [];
+    return [...studentsList].sort((a, b) => {
+      const ra = parseInt(a.rollNo || a.sno || a.roll, 10);
+      const rb = parseInt(b.rollNo || b.sno || b.roll, 10);
+      if (!isNaN(ra) && !isNaN(rb) && ra !== rb) return ra - rb;
+      const sa = (a.name || '').trim();
+      const sb = (b.name || '').trim();
+      return sa.localeCompare(sb);
+    });
+  }
+
   return {
     rollNo,
     regNo,
@@ -581,15 +705,20 @@ const Norm = (() => {
     studentId,
     isSameStudent,
     resolveStudent,
+    sortStudents,
     date,
     period,
     subjectCode,
+    codeClean,
+    codeAlpha,
     makeAcronym,
     isSameSubject,
     resolveSubjectCode,
     makeKey,
     resolveWinningRecord,
     cleanupAndMigrate,
+    getTimetableForDate,
+    DAYS_OF_WEEK,
     CALENDAR_TYPES,
     isHoliday,
     isInternalExam,

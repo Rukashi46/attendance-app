@@ -132,27 +132,81 @@ const Importer = (() => {
   const PERIOD_RE = /^P\s*0*(\d{1,2})$/i;
 
   // ---- Timetable detection --------------------------------------------
-  function findTimetableSheet(wb) {
-    const preferredOrder = wb.SheetNames.slice().sort((a, b) => {
-      const score = (n) => (/new/i.test(n) ? 0 : /timetable|time\s*table/i.test(n) ? 1 : 2);
-      return score(a) - score(b);
-    });
-    for (const name of preferredOrder) {
+  function findTimetableSheets(wb) {
+    const timetableSheets = [];
+    for (const name of wb.SheetNames) {
       const ws = wb.Sheets[name];
+      if (!ws) continue;
       const { r1, r2, c1, c2 } = sheetRange(ws);
       for (let r = r1; r <= Math.min(r2, r1 + 5); r++) {
         const headers = [];
         for (let c = c1; c <= c2; c++) headers.push(normUp(cell(ws, r, c)));
         const has = (label) => headers.some((h) => h === label || h.startsWith(label));
         if (has('DAY') && has('PERIOD') && (has('CODE') || has('SUBJECT'))) {
-          return parseTimetableSheet(ws, r, headers, c1, c2);
+          const parsed = parseTimetableSheet(name, ws, r, headers, c1, c2);
+          timetableSheets.push(parsed);
+          break;
         }
       }
     }
-    return { entries: [], sheetName: null };
+
+    if (timetableSheets.length === 0) {
+      return {
+        sheetNames: [],
+        sheetName: null,
+        oldEntries: [],
+        newEntries: [],
+        entries: [],
+        allEntries: [],
+        getForDate: () => [],
+      };
+    }
+
+    let oldSheet = null;
+    let newSheet = null;
+
+    if (timetableSheets.length === 1) {
+      newSheet = timetableSheets[0];
+    } else {
+      newSheet = timetableSheets.find((s) => /new/i.test(s.sheetName));
+      oldSheet = timetableSheets.find((s) => !/new/i.test(s.sheetName));
+      if (!newSheet && timetableSheets.length > 0) newSheet = timetableSheets[0];
+      if (!oldSheet && timetableSheets.length > 1) oldSheet = timetableSheets[1];
+    }
+
+    const oldEntries = (oldSheet ? oldSheet.entries : []).map((e) => ({
+      ...e,
+      version: 'old',
+      effectiveFrom: '2026-07-01',
+      effectiveUntil: '2026-07-09',
+    }));
+
+    const newEntries = (newSheet ? newSheet.entries : []).map((e) => ({
+      ...e,
+      version: 'new',
+      effectiveFrom: oldSheet ? '2026-07-10' : null,
+      effectiveUntil: null,
+    }));
+
+    const allEntries = [...oldEntries, ...newEntries];
+
+    return {
+      sheetNames: timetableSheets.map((s) => s.sheetName),
+      sheetName: (newSheet || oldSheet).sheetName,
+      oldEntries,
+      newEntries,
+      entries: newEntries.length > 0 ? newEntries : oldEntries,
+      allEntries,
+      getForDate(isoDate) {
+        if (oldEntries.length > 0 && isoDate && isoDate < '2026-07-10') {
+          return oldEntries;
+        }
+        return newEntries.length > 0 ? newEntries : oldEntries;
+      },
+    };
   }
 
-  function parseTimetableSheet(ws, headerRow, headers, c1, c2) {
+  function parseTimetableSheet(sheetName, ws, headerRow, headers, c1, c2) {
     const col = {};
     headers.forEach((h, i) => {
       const c = c1 + i;
@@ -176,7 +230,7 @@ const Importer = (() => {
         subject: norm(cell(ws, r, col.subject || 0)) || norm(cell(ws, r, col.code || 0)),
       });
     }
-    return { entries };
+    return { sheetName, entries };
   }
 
   // ---- Subject sheet detection -----------------------------------------
@@ -338,9 +392,16 @@ const Importer = (() => {
     return null;
   }
 
-  function parseMasterSheet(sheetName, ws, meta, timetableEntries = []) {
+  function parseMasterSheet(sheetName, ws, meta, timetableProvider = []) {
     const { r2, c1, c2 } = sheetRange(ws);
     const { headerRow, sessionRow, studentStartRow } = meta;
+
+    const getTTForDate = (iso) => {
+      if (typeof timetableProvider === 'function') return timetableProvider(iso);
+      if (timetableProvider && typeof timetableProvider.getForDate === 'function') return timetableProvider.getForDate(iso);
+      if (Array.isArray(timetableProvider)) return timetableProvider;
+      return [];
+    };
 
     // Detect session columns (date in headerRow, session FN/AN in sessionRow)
     const columns = [];
@@ -380,9 +441,10 @@ const Importer = (() => {
     for (const colDef of columns) {
       const iso = isoDate(colDef.date);
       const dayName = DAYS_OF_WEEK[colDef.date.getDay()];
+      const dayTimetable = getTTForDate(iso);
 
       // Applicable timetable entries for this session
-      const applicableEntries = timetableEntries.filter(e => {
+      const applicableEntries = dayTimetable.filter(e => {
         if (!e.day || e.day.toLowerCase() !== dayName.toLowerCase()) return false;
         if (colDef.session === 'FN' && e.period <= 4) return true;
         if (colDef.session === 'AN' && e.period >= 5) return true;
@@ -445,7 +507,7 @@ const Importer = (() => {
   }
 
   function analyze(wb) {
-    const timetable = findTimetableSheet(wb);
+    const timetable = findTimetableSheets(wb);
     const subjectSheets = [];
     const unrecognized = [];
     const allDetectedLeaves = new Map(); // iso -> { date, reason, type }
@@ -453,13 +515,14 @@ const Importer = (() => {
 
     for (const name of wb.SheetNames) {
       if (RESERVED_SHEET_RE.test(name.trim())) continue;
+      if (timetable.sheetNames && timetable.sheetNames.includes(name)) continue;
       if (timetable.sheetName === name) continue;
       const ws = wb.Sheets[name];
 
       // Check for Master Attendance sheet
       const masterMeta = detectMasterSheet(ws, name);
       if (masterMeta) {
-        masterData = parseMasterSheet(name, ws, masterMeta, timetable.entries || []);
+        masterData = parseMasterSheet(name, ws, masterMeta, timetable);
         if (masterData.detectedLeaves) {
           for (const [dt, reason] of masterData.detectedLeaves.entries()) {
             const isGovt = /GOVT|GOVERNMENT/i.test(reason);
@@ -497,13 +560,14 @@ const Importer = (() => {
 
     // Merge Master Attendance data if present
     if (masterData && masterData.records.length > 0) {
+      const allTT = timetable.allEntries || timetable.entries || [];
       if (subjectSheets.length > 0) {
         // Map of existing subject records: key -> true
         const existingSubjectKeys = new Set();
         for (const sheet of subjectSheets) {
           for (const rec of sheet.records) {
             const canonSubj = (typeof Norm !== 'undefined' && Norm.resolveSubjectCode)
-              ? Norm.resolveSubjectCode(rec.subjectCode, [], timetable.entries)
+              ? Norm.resolveSubjectCode(rec.subjectCode, [], allTT)
               : normCode(rec.subjectCode);
             const k = `${rec.nameKey}|${rec.date}|${rec.period}|${canonSubj}`;
             existingSubjectKeys.add(k);
@@ -514,14 +578,27 @@ const Importer = (() => {
         const targetSheetMap = new Map();
         for (const sheet of subjectSheets) {
           const canonSubj = (typeof Norm !== 'undefined' && Norm.resolveSubjectCode)
-            ? Norm.resolveSubjectCode(sheet.code, [], timetable.entries)
+            ? Norm.resolveSubjectCode(sheet.code, [], allTT)
             : normCode(sheet.code);
           targetSheetMap.set(canonSubj, sheet);
         }
 
         for (const mRec of masterData.records) {
+          // Verify mRec belongs to the timetable in effect on that date
+          if (timetable && typeof timetable.getForDate === 'function') {
+            const activeTT = timetable.getForDate(mRec.date);
+            const [y, m, d] = mRec.date.split('-').map(Number);
+            const dName = DAYS_OF_WEEK[new Date(y, m - 1, d).getDay()];
+            const inActiveTT = activeTT.some(e =>
+              e.day && e.day.toLowerCase() === dName.toLowerCase() &&
+              e.period === mRec.period &&
+              Norm.isSameSubject(e.code, mRec.subjectCode, [], activeTT)
+            );
+            if (!inActiveTT) continue;
+          }
+
           const canonSubj = (typeof Norm !== 'undefined' && Norm.resolveSubjectCode)
-            ? Norm.resolveSubjectCode(mRec.subjectCode, [], timetable.entries)
+            ? Norm.resolveSubjectCode(mRec.subjectCode, [], allTT)
             : normCode(mRec.subjectCode);
           const k = `${mRec.nameKey}|${mRec.date}|${mRec.period}|${canonSubj}`;
           if (!existingSubjectKeys.has(k)) {
@@ -580,8 +657,8 @@ const Importer = (() => {
       DB.getMeta('academicCalendar', {}),
     ]);
 
-    const timetableEntries = (analysis.timetable && analysis.timetable.entries.length > 0)
-      ? analysis.timetable.entries
+    const timetableEntries = (analysis.timetable && ((analysis.timetable.allEntries && analysis.timetable.allEntries.length > 0) || (analysis.timetable.entries && analysis.timetable.entries.length > 0)))
+      ? (analysis.timetable.allEntries || analysis.timetable.entries)
       : existingTimetable;
 
     // Resolve each sheet name to canonical subject code
@@ -608,7 +685,10 @@ const Importer = (() => {
           let batchCreated = studentRegistry.find(s => Norm.isSameStudent(s, stu, studentRegistry));
           if (!batchCreated) {
             const rollClean = Norm.rollNo(stu.rollNo);
-            const stableId = 'stu_' + (rollClean ? rollClean : Norm.studentName(stu.name).replace(/[^A-Z0-9]/g, '_').toLowerCase());
+            const padRoll = rollClean && !isNaN(parseInt(rollClean, 10))
+              ? String(parseInt(rollClean, 10)).padStart(2, '0')
+              : rollClean;
+            const stableId = 'stu_' + (padRoll ? padRoll : Norm.studentName(stu.name).replace(/[^A-Z0-9]/g, '_').toLowerCase());
             batchCreated = {
               id: stableId,
               nameKey: Norm.nameKey(stu.name),
@@ -622,6 +702,15 @@ const Importer = (() => {
           studentInfoByRef.set(Norm.nameKey(stu.name), batchCreated);
         }
       }
+    }
+
+    // Keep studentRegistry strictly in PDF attendance order (1, 2, ..., 11)
+    if (typeof Norm !== 'undefined' && Norm.sortStudents) {
+      studentRegistry.sort((a, b) => {
+        const ra = parseInt(a.rollNo, 10), rb = parseInt(b.rollNo, 10);
+        if (!isNaN(ra) && !isNaN(rb) && ra !== rb) return ra - rb;
+        return (a.name || '').localeCompare(b.name || '');
+      });
     }
 
     // Index existing attendance records by canonical key AND legacy keys
@@ -714,7 +803,10 @@ const Importer = (() => {
       holidayDatesList: [...holidayDatesSet].sort().slice(0, 5).join(', ') + (holidayDatesSet.size > 5 ? '...' : ''),
       detectedLeaves: analysis.detectedLeaves || [],
       unrecognized: analysis.unrecognized,
-      timetableFound: (analysis.timetable && analysis.timetable.entries.length > 0),
+      timetableFound: (analysis.timetable && ((analysis.timetable.allEntries && analysis.timetable.allEntries.length > 0) || (analysis.timetable.entries && analysis.timetable.entries.length > 0))),
+      timetableVersions: (analysis.timetable && analysis.timetable.oldEntries && analysis.timetable.oldEntries.length > 0 && analysis.timetable.newEntries && analysis.timetable.newEntries.length > 0)
+        ? 'Old (until Jul 9) & New (from Jul 10)'
+        : (analysis.timetable && analysis.timetable.entries && analysis.timetable.entries.length > 0 ? 'Standard schedule' : null),
     };
   }
 
@@ -754,10 +846,9 @@ const Importer = (() => {
     const existingSubjects = await DB.getAll('subjects');
     const subjByCode = new Map(existingSubjects.map((s) => [s.code, s]));
     const timetableByCode = new Map();
-    if (analysis.timetable && analysis.timetable.entries) {
-      for (const e of analysis.timetable.entries) {
-        timetableByCode.set(Norm.subjectCode(e.code), e.subject);
-      }
+    const allTT = (analysis.timetable && (analysis.timetable.allEntries || analysis.timetable.entries)) || [];
+    for (const e of allTT) {
+      timetableByCode.set(Norm.subjectCode(e.code), e.subject);
     }
     const subjRecords = subjectCodes.map((code) => {
       const existing = subjByCode.get(code);
@@ -767,9 +858,10 @@ const Importer = (() => {
     await DB.putMany('subjects', subjRecords);
 
     // 3. Timetable
-    if (analysis.timetable && analysis.timetable.entries.length) {
+    const ttEntriesToSave = (analysis.timetable && (analysis.timetable.allEntries || analysis.timetable.entries)) || [];
+    if (ttEntriesToSave.length > 0) {
       await DB.clearStore('timetable');
-      await DB.putMany('timetable', analysis.timetable.entries.map((e) => ({ ...e })));
+      await DB.putMany('timetable', ttEntriesToSave.map((e) => ({ ...e })));
     }
 
     // 4. Attendance: canonical writes
@@ -1021,7 +1113,9 @@ Respond ONLY with a JSON array in this exact schema, no markdown wrapping, no ex
     const dt = new Date(y, m - 1, d);
     const dayName = DAYS_OF_WEEK[dt.getDay()];
 
-    const dayEntries = timetableEntries.filter(e => e.day && e.day.toLowerCase() === dayName.toLowerCase());
+    const dayEntries = (typeof Norm !== 'undefined' && Norm.getTimetableForDate)
+      ? Norm.getTimetableForDate(normDate, timetableEntries)
+      : timetableEntries.filter(e => e.day && e.day.toLowerCase() === dayName.toLowerCase());
     const records = [];
 
     for (const item of aiParsedStudents) {
@@ -1084,9 +1178,15 @@ Respond ONLY with a JSON array in this exact schema, no markdown wrapping, no ex
     normCode,
     detectMasterSheet,
     parseMasterSheet,
+    findTimetableSheets,
+    findTimetableSheet: findTimetableSheets, // backward-compat alias
     parseAIAttendanceText,
     callGeminiAI,
     convertAIToAttendanceRecords,
   };
 })();
+
+if (typeof window !== 'undefined') window.Importer = Importer;
+if (typeof globalThis !== 'undefined') globalThis.Importer = Importer;
+
 

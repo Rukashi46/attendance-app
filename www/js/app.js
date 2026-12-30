@@ -12,7 +12,8 @@
   };
 
   // Transient (non-persisted) UI state
-  const studentsState = { query: '', sort: 'name' };
+  const studentsState = { query: '', sort: 'roll' };
+  const subjectsState = { query: '' };
   const markHomeState = { date: todayIso() };
   const calendarState = { date: todayIso() };
   const monthlyState = { selectedMonth: null, monthlyStudentFilter: 'all' };
@@ -121,6 +122,14 @@
     return s ? (s.nameKey || Norm.nameKey(s.name)) : '';
   }
 
+  function getTimetableForDate(dateStr) {
+    if (typeof Norm !== 'undefined' && Norm.getTimetableForDate) {
+      return Norm.getTimetableForDate(dateStr, cache.timetable);
+    }
+    const dayName = Render.dayNameOf(dateStr);
+    return cache.timetable.filter((t) => t.day === dayName).sort((a, b) => a.period - b.period);
+  }
+
   let _hasMigratedAttendance = false;
   async function loadCache() {
     if (!_hasMigratedAttendance) {
@@ -131,10 +140,54 @@
         console.warn('Startup attendance migration error:', e);
       }
     }
-    cache.students = await DB.getAll('students');
+    cache.students = (typeof Norm !== 'undefined' && Norm.sortStudents)
+      ? Norm.sortStudents(await DB.getAll('students'))
+      : await DB.getAll('students');
     cache.subjects = await DB.getAll('subjects');
     cache.timetable = await DB.getAll('timetable');
     cache.attendance = await DB.getAll('attendance');
+
+    const hasInitialized = await DB.getMeta('hasInitialized', false);
+    const attendanceClearedAt = await DB.getMeta('attendanceClearedAt', null);
+    const hasAnyExistingData =
+      cache.students.length > 0 ||
+      cache.subjects.length > 0 ||
+      cache.timetable.length > 0 ||
+      cache.attendance.length > 0;
+
+    // Preserve all existing user data across app updates; only seed INITIAL_DATA once on a brand-new install
+    if (hasAnyExistingData) {
+      if (!hasInitialized) {
+        await DB.setMeta('hasInitialized', true);
+      }
+    } else if (!hasInitialized && !attendanceClearedAt && typeof INITIAL_DATA !== 'undefined' && INITIAL_DATA.students) {
+      try {
+        if (INITIAL_DATA.students && INITIAL_DATA.students.length > 0) {
+          await DB.putMany('students', INITIAL_DATA.students);
+          cache.students = (typeof Norm !== 'undefined' && Norm.sortStudents)
+            ? Norm.sortStudents(INITIAL_DATA.students)
+            : INITIAL_DATA.students;
+        }
+        if (INITIAL_DATA.subjects && INITIAL_DATA.subjects.length > 0) {
+          await DB.putMany('subjects', INITIAL_DATA.subjects);
+          cache.subjects = INITIAL_DATA.subjects;
+        }
+        if (INITIAL_DATA.timetable && INITIAL_DATA.timetable.length > 0) {
+          await DB.putMany('timetable', INITIAL_DATA.timetable);
+          cache.timetable = INITIAL_DATA.timetable;
+        }
+        if (INITIAL_DATA.attendance && INITIAL_DATA.attendance.length > 0) {
+          await DB.putMany('attendance', INITIAL_DATA.attendance);
+          cache.attendance = INITIAL_DATA.attendance;
+        }
+        await DB.setMeta('hasInitialized', true);
+      } catch (seedErr) {
+        console.warn('Initial data auto-seed error:', seedErr);
+      }
+    } else if (!hasInitialized) {
+      await DB.setMeta('hasInitialized', true);
+    }
+    await DB.setMeta('appVersion', '1.1.0').catch(() => {});
     cache.threshold = await DB.getMeta('threshold', 75);
     cache.theme = await DB.getMeta('theme', 'system');
     cache.classInfo = await DB.getMeta('classInfo', {});
@@ -217,11 +270,14 @@
   const routes = [
     [/^#\/students\/new$/, () => viewStudentForm(null)],
     [/^#\/students\/([^/]+)\/edit$/, (m) => viewStudentForm(m[1])],
+    [/^#\/students\/([^/]+)\/(absentees|monthly|subjects)$/, (m) => viewStudentDetail(m[1], m[2])],
     [/^#\/students\/([^/]+)$/, (m) => viewStudentDetail(m[1])],
     [/^#\/students$/, viewStudents],
     [/^#\/mark\/period\/([^/]+)\/(\d+)\/([^/]+)$/, (m) => viewMarkPeriod(m[1], parseInt(m[2], 10), decodeURIComponent(m[3]))],
     [/^#\/mark\/session\/([^/]+)\/(morning|afternoon)$/, (m) => viewMarkSession(m[1], m[2])],
     [/^#\/mark$/, viewMarkHome],
+    [/^#\/subjects\/new$/, () => viewSubjectForm(null)],
+    [/^#\/subjects\/([^/]+)\/edit$/, (m) => viewSubjectForm(decodeURIComponent(m[1]))],
     [/^#\/subjects\/([^/]+)$/, (m) => viewSubjectDetail(decodeURIComponent(m[1]))],
     [/^#\/subjects$/, viewSubjects],
     [/^#\/low-attendance$/, viewLowAttendance],
@@ -264,7 +320,7 @@
     const today = todayIso();
     const dayName = Render.dayNameOf(today);
     const todayEvent = (cache.academicCalendar && cache.academicCalendar[today]) || null;
-    const todaysTT = cache.timetable.filter((t) => t.day === dayName).sort((a, b) => a.period - b.period);
+    const todaysTT = getTimetableForDate(today);
     const todayClasses = todaysTT.map((t) => {
       const subject = matchSubjectByNormCode(t.code);
       const code = subject ? subject.code : t.code;
@@ -355,9 +411,14 @@
     if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
   }
 
-  async function viewStudentDetail(id) {
+  let studentDetailFilter = {};
+  let studentDetailTab = {};
+
+  async function viewStudentDetail(id, tab) {
     const s = studentById(id);
     if (!s) { location.hash = '#/students'; return; }
+    if (tab) studentDetailTab[s.id] = tab;
+    const activeTab = studentDetailTab[s.id] || 'all';
     const sCanonId = s.id;
     const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
     const overall = Calc.studentOverall(stats, sCanonId, cache.threshold, cache.allocatedPeriods);
@@ -370,6 +431,9 @@
     });
     const recentDays = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
     const monthlyStats = Calc.studentMonthlyStats(cache.attendance, sCanonId, cache.threshold, cache.academicCalendar);
+    const absenceLog = Calc.studentAbsenceLog(cache.attendance, s, cache.students, cache.academicCalendar, subjectNames);
+    const absenceMonthFilter = studentDetailFilter[s.id] || 'all';
+
     view().innerHTML = Render.studentDetail({
       student: s,
       stats: overall,
@@ -377,6 +441,9 @@
       subjectNames,
       recentDays,
       threshold: cache.threshold,
+      absenceLog,
+      absenceMonthFilter,
+      activeTab,
     });
   }
 
@@ -390,7 +457,7 @@
     const dayName = Render.dayNameOf(date);
     const calendarEvent = (cache.academicCalendar && cache.academicCalendar[date]) || null;
     const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
-    const tt = cache.timetable.filter((t) => t.day === dayName).sort((a, b) => a.period - b.period);
+    const tt = getTimetableForDate(date);
     const classes = tt.map((t) => {
       const subject = matchSubjectByNormCode(t.code);
       const code = subject ? subject.code : t.code;
@@ -426,7 +493,10 @@
       existingByStudent.set(Norm.studentId(r.studentId), r);
     }
     const locked = existing.some((r) => r.locked);
-    const rows = cache.students.filter((s) => s.active !== false).map((s) => {
+    const activeStudents = (typeof Norm !== 'undefined' && Norm.sortStudents)
+      ? Norm.sortStudents(cache.students.filter((s) => s.active !== false))
+      : cache.students.filter((s) => s.active !== false);
+    const rows = activeStudents.map((s) => {
       const rec = existingByStudent.get(Norm.studentId(s.id)) ||
                   existing.find((r) => Norm.isSameStudent(r.studentId, s, cache.students));
       return {
@@ -452,7 +522,7 @@
     const normDate = Norm.date(date);
     const dayName = Render.dayNameOf(normDate);
     const isMorning = session === 'morning';
-    const tt = cache.timetable.filter((t) => t.day === dayName).sort((a, b) => a.period - b.period);
+    const tt = getTimetableForDate(normDate);
     const sessionTT = tt.filter((t) => isMorning ? t.period <= 4 : t.period > 4);
 
     if (sessionTT.length === 0) {
@@ -471,7 +541,9 @@
       };
     });
 
-    const activeStudents = cache.students.filter((s) => s.active !== false);
+    const activeStudents = (typeof Norm !== 'undefined' && Norm.sortStudents)
+      ? Norm.sortStudents(cache.students.filter((s) => s.active !== false))
+      : cache.students.filter((s) => s.active !== false);
     const sessionPeriods = new Set(classes.map((c) => c.period));
     const existingRecs = cache.attendance.filter((a) =>
       Norm.date(a.date) === normDate &&
@@ -505,21 +577,76 @@
     view().innerHTML = Render.markSession({ date, session, classes, rows, dayName });
   }
 
-  async function viewSubjects() {
+  function getSubjectsWithStats() {
     const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
-    const subjects = cache.subjects.map((s) => ({ ...s, pct: Calc.subjectSummary(stats, s.code, cache.threshold, cache.allocatedPeriods).pct }));
+    const q = (subjectsState.query || '').trim().toLowerCase();
+    let subjects = cache.subjects.map((s) => {
+      const sum = Calc.subjectSummary(stats, s.code, cache.threshold, cache.allocatedPeriods);
+      return {
+        ...s,
+        pct: sum.pct,
+        conducted: sum.conducted || 0,
+        allocated: cache.allocatedPeriods[s.code] || null,
+      };
+    });
+    if (q) {
+      subjects = subjects.filter((s) =>
+        s.code.toLowerCase().includes(q) || (s.name || '').toLowerCase().includes(q)
+      );
+    }
     subjects.sort((a, b) => a.code.localeCompare(b.code));
-    view().innerHTML = Render.subjectsList({ subjects, threshold: cache.threshold });
+    return subjects;
+  }
+
+  async function viewSubjects() {
+    const allCount = cache.subjects.length;
+    const subjects = getSubjectsWithStats();
+    view().innerHTML = Render.subjectsList({
+      subjects,
+      totalCount: allCount,
+      query: subjectsState.query,
+      threshold: cache.threshold,
+    });
+  }
+
+  function rerenderSubjectsListOnly() {
+    const allCount = cache.subjects.length;
+    const subjects = getSubjectsWithStats();
+    view().innerHTML = Render.subjectsList({
+      subjects,
+      totalCount: allCount,
+      query: subjectsState.query,
+      threshold: cache.threshold,
+    });
+    const input = document.getElementById('subject-search');
+    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  }
+
+  async function viewSubjectForm(code) {
+    const s = code ? subjectByCode(code) : null;
+    if (code && !s) { location.hash = '#/subjects'; return; }
+    const allocated = s ? (cache.allocatedPeriods[s.code] || '') : '';
+    view().innerHTML = Render.subjectForm({ subject: s, allocated });
   }
 
   async function viewSubjectDetail(code, filter = 'all') {
     const subject = subjectByCode(code) || { code, name: code };
     const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
-    const summary = Calc.subjectSummary(stats, code, cache.threshold, cache.allocatedPeriods);
-    const students = summary.students.map((r) => ({ ...r, name: (studentById(r.studentId) || {}).name || '—' }));
+    const summary = Calc.subjectSummary(stats, subject.code, cache.threshold, cache.allocatedPeriods);
+    let students = summary.students.map((r) => {
+      const st = studentById(r.studentId) || {};
+      return {
+        ...r,
+        name: st.name || '—',
+        rollNo: st.rollNo || '',
+      };
+    });
+    if (typeof Norm !== 'undefined' && Norm.sortStudents) {
+      students = Norm.sortStudents(students);
+    }
     const above = students.filter((s) => s.pct !== null && s.pct >= cache.threshold).length;
     const below = students.filter((s) => s.pct !== null && s.pct < cache.threshold).length;
-    const monthlyStats = Calc.subjectMonthlyStats(cache.attendance, code, cache.academicCalendar);
+    const monthlyStats = Calc.subjectMonthlyStats(cache.attendance, subject.code, cache.academicCalendar);
     view().innerHTML = Render.subjectDetail({
       code: subject.code,
       name: subject.name,
@@ -531,7 +658,7 @@
       below,
       filter,
       threshold: cache.threshold,
-      allocatedPeriods: cache.allocatedPeriods[code] || null,
+      allocatedPeriods: cache.allocatedPeriods[subject.code] || cache.allocatedPeriods[code] || null,
     });
   }
 
@@ -558,7 +685,7 @@
     calendarState.date = date;
     const currentEvent = (cache.academicCalendar && cache.academicCalendar[date]) || null;
     const dayName = Render.dayNameOf(date);
-    const tt = cache.timetable.filter((t) => t.day === dayName).sort((a, b) => a.period - b.period);
+    const tt = getTimetableForDate(date);
 
     // Extract all recorded periods for this day directly from cache.attendance
     // (so marked periods are always visible even if the day is declared as a leave or internal exam)
@@ -606,9 +733,9 @@
 
     const now = new Date();
     const currentMonth = Calc.monthly(cache.attendance, now.getFullYear(), now.getMonth() + 1, cache.academicCalendar);
-    const studentsList = cache.students
-      .filter((s) => s.active !== false)
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const studentsList = (typeof Norm !== 'undefined' && Norm.sortStudents)
+      ? Norm.sortStudents(cache.students.filter((s) => s.active !== false))
+      : cache.students.filter((s) => s.active !== false);
 
     view().innerHTML = Render.reports({
       classPct: overall.pct,
@@ -904,14 +1031,16 @@
       const date = Norm.date(rawDate);
       const session = btn.dataset.session;
       const dayName = Render.dayNameOf(date);
-      const tt = cache.timetable.filter((t) => t.day === dayName).sort((a, b) => a.period - b.period);
+      const tt = getTimetableForDate(date);
       const isMorning = session === 'morning';
       const sessionTT = tt.filter((t) => isMorning ? t.period <= 4 : t.period > 4);
       if (sessionTT.length === 0) {
         showToast(`No ${session} classes scheduled in timetable for ${dayName}.`, 'warn');
         return;
       }
-      const activeStudents = cache.students.filter((s) => s.active !== false);
+      const activeStudents = (typeof Norm !== 'undefined' && Norm.sortStudents)
+        ? Norm.sortStudents(cache.students.filter((s) => s.active !== false))
+        : cache.students.filter((s) => s.active !== false);
       const records = [];
       const oldKeysToDelete = [];
       const nowIso = new Date().toISOString();
@@ -1026,6 +1155,66 @@
       return;
     }
 
+    if (action === 'add-subject') { location.hash = '#/subjects/new'; return; }
+    if (action === 'edit-subject') { location.hash = `#/subjects/${encodeURIComponent(btn.dataset.code)}/edit`; return; }
+    if (action === 'save-subject') {
+      const origCode = btn.dataset.code || '';
+      const rawCode = document.getElementById('sf-code').value.trim().toUpperCase();
+      const name = document.getElementById('sf-name').value.trim();
+      const allocRaw = document.getElementById('sf-allocated').value.trim();
+      if (!rawCode) { showToast('Subject code is required.', 'error'); return; }
+      if (!name) { showToast('Subject name is required.', 'error'); return; }
+
+      const code = origCode || rawCode;
+      if (!origCode) {
+        const dup = cache.subjects.find((s) => Norm.codeClean(s.code) === Norm.codeClean(code));
+        if (dup) {
+          showToast(`Subject "${dup.code}" already exists.`, 'error');
+          return;
+        }
+      }
+
+      await DB.put('subjects', { code, name });
+
+      const allocNum = parseInt(allocRaw, 10);
+      const nextAlloc = { ...(cache.allocatedPeriods || {}) };
+      if (!isNaN(allocNum) && allocNum > 0) {
+        nextAlloc[code] = allocNum;
+      } else if (origCode && allocRaw === '') {
+        delete nextAlloc[code];
+      }
+      await DB.setMeta('allocatedPeriods', nextAlloc);
+
+      await loadCache();
+      if (window.SyncEngine && cache.syncConfig?.enabled) {
+        SyncEngine.autoSync();
+      }
+      showToast(origCode ? `Updated ${code}.` : `Added subject ${code}.`, 'success');
+      location.hash = origCode ? `#/subjects/${encodeURIComponent(code)}` : '#/subjects';
+      return;
+    }
+    if (action === 'delete-subject') {
+      const code = btn.dataset.code;
+      const ok = await openConfirmModal({
+        title: `Remove ${code}?`,
+        message: 'Remove this subject from the list? Any existing attendance history will be preserved.',
+        confirmLabel: 'Remove',
+        danger: true,
+      });
+      if (!ok) return;
+      await DB.del('subjects', code);
+      const nextAlloc = { ...(cache.allocatedPeriods || {}) };
+      delete nextAlloc[code];
+      await DB.setMeta('allocatedPeriods', nextAlloc);
+      await loadCache();
+      if (window.SyncEngine && cache.syncConfig?.enabled) {
+        SyncEngine.autoSync();
+      }
+      showToast(`Removed subject ${code}.`, 'success');
+      location.hash = '#/subjects';
+      return;
+    }
+
     if (action === 'add-student') { location.hash = '#/students/new'; return; }
     if (action === 'edit-student') { location.hash = `#/students/${btn.dataset.id}/edit`; return; }
     if (action === 'save-student') {
@@ -1118,6 +1307,7 @@ You can import a fresh Excel attendance file afterwards.`,
       await DB.setMeta('lastImport', null);
       const nowIso = new Date().toISOString();
       await DB.setMeta('attendanceClearedAt', nowIso);
+      await DB.setMeta('hasInitialized', true);
 
       // 2. Clear in-memory attendance cache
       cache.attendance = [];
@@ -1135,6 +1325,29 @@ You can import a fresh Excel attendance file afterwards.`,
       await loadCache();
       showToast('Attendance data cleared successfully (0 records).');
       viewSettings();
+      return;
+    }
+
+    if (action === 'restore-initial-data') {
+      if (typeof INITIAL_DATA === 'undefined' || !INITIAL_DATA.students) {
+        showToast('Up-to-date dataset not available.', 'error');
+        return;
+      }
+      try {
+        await DB.clearStore('students');
+        await DB.clearStore('subjects');
+        await DB.clearStore('timetable');
+        await DB.clearStore('attendance');
+        await DB.putMany('students', INITIAL_DATA.students);
+        await DB.putMany('subjects', INITIAL_DATA.subjects);
+        await DB.putMany('timetable', INITIAL_DATA.timetable);
+        await DB.putMany('attendance', INITIAL_DATA.attendance);
+        await loadCache();
+        showToast(`Loaded all 11 students and ${INITIAL_DATA.attendance.length} records up to 15/10/2026!`, 'success');
+        location.hash = '#/dashboard';
+      } catch (err) {
+        showToast('Failed to load data: ' + err.message, 'error');
+      }
       return;
     }
 
@@ -1179,6 +1392,8 @@ This cannot be undone.`,
       try {
         await DB.deleteDatabase();
         await DB.open();
+        await DB.setMeta('hasInitialized', true);
+        await DB.setMeta('appVersion', '1.1.0');
       } catch (e) {
         console.warn('DB deleteDatabase error:', e);
       }
@@ -1504,6 +1719,102 @@ This cannot be undone.`,
       return;
     }
 
+    if (action === 'switch-student-tab') {
+      const tab = btn.dataset.tab || 'all';
+      const sId = btn.dataset.id;
+      if (sId) {
+        studentDetailTab[sId] = tab;
+        viewStudentDetail(sId, tab);
+      }
+      return;
+    }
+
+    if (action === 'filter-student-absence-month') {
+      const month = btn.dataset.month || 'all';
+      const m = location.hash.match(/^#\/students\/([^/]+)/);
+      if (m && m[1]) {
+        studentDetailFilter[m[1]] = month;
+        viewStudentDetail(m[1]);
+      }
+      return;
+    }
+
+    if (action === 'copy-student-absence-notice') {
+      const sId = btn.dataset.id;
+      const student = studentById(sId);
+      if (!student) return;
+      const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+      const overall = Calc.studentOverall(stats, student.id, cache.threshold, cache.allocatedPeriods);
+      const subjectNames = Object.fromEntries(cache.subjects.map((sub) => [sub.code, sub.name]));
+      const absenceLog = Calc.studentAbsenceLog(cache.attendance, student, cache.students, cache.academicCalendar, subjectNames);
+
+      const rollStr = student.rollNo ? ` (Roll No: ${student.rollNo})` : '';
+      const className = cache.classInfo?.className || 'Engineering Design';
+      let lines = [
+        `📌 ATTENDANCE & ABSENTEE REPORT`,
+        `Student: ${student.name}${rollStr}`,
+        `Class: ${className}`,
+        `Overall Attendance: ${Render.pctStr(overall.pct)} (${overall.margin?.text || ''})`,
+        `Classes Attended: ${overall.present} / ${overall.total}`,
+        `Total Missed: ${overall.absent} classes across ${absenceLog.totalAbsentDays} days`,
+        ``,
+      ];
+
+      if (absenceLog.absentDates.length === 0) {
+        lines.push(`🌟 Perfect Attendance! No classes missed.`);
+      } else {
+        lines.push(`🗓️ ABSENT DATES & CLASSES MISSED:`);
+        absenceLog.absentDates.forEach((day, i) => {
+          const periodsList = day.periods.map(p => `P${p.period} (${p.subjectCode})`).join(', ');
+          lines.push(`${i + 1}. ${Render.fmtDate(day.date)} (${day.dayName}) — ${day.sessionLabel}`);
+          lines.push(`   Periods: ${periodsList}`);
+        });
+      }
+
+      if (absenceLog.bySubject && absenceLog.bySubject.length > 0) {
+        lines.push(``);
+        lines.push(`📚 Missed Classes by Subject:`);
+        absenceLog.bySubject.forEach(s => {
+          lines.push(`• ${s.name} (${s.code}): ${s.count} missed`);
+        });
+      }
+
+      lines.push(``);
+      lines.push(`Notice generated on ${Render.fmtDate(new Date().toISOString().slice(0, 10))}`);
+
+      const noticeText = lines.join('\n');
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(noticeText);
+          copied = true;
+        }
+      } catch (e) {}
+
+      if (!copied) {
+        const ta = document.createElement('textarea');
+        ta.value = noticeText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      }
+
+      if (copied) {
+        showToast(`Copied absentee notice for ${student.name}!`, 'success');
+      } else {
+        await openConfirmModal({
+          title: `Absentee Notice: ${student.name}`,
+          message: noticeText,
+          confirmLabel: 'Close',
+          danger: false,
+        });
+      }
+      return;
+    }
+
     if (action === 'export-subject-card') {
       const code = btn.dataset.code;
       const subject = subjectByCode(code) || { code, name: code };
@@ -1639,6 +1950,9 @@ This cannot be undone.`,
     if (e.target.id === 'student-search') {
       studentsState.query = e.target.value;
       rerenderStudentsListOnly();
+    } else if (e.target.id === 'subject-search') {
+      subjectsState.query = e.target.value;
+      rerenderSubjectsListOnly();
     }
   }
 

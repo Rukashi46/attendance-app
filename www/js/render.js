@@ -76,11 +76,43 @@ const Render = (() => {
     return `<span class="chip-margin ${cls}">${esc(sm.text)}</span>`;
   }
 
-  const appLogoSvg = `<svg width="24" height="24" viewBox="0 0 100 100" style="vertical-align:middle;margin-right:8px;border-radius:6px;flex-shrink:0"><rect width="100" height="100" rx="22" fill="#141420" stroke="rgba(167,139,250,0.4)" stroke-width="4"/><path d="M28 54 l16 16 l30 -38" stroke="url(#logoGrad)" stroke-width="12" fill="none" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="logoGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a78bfa"/><stop offset="100%" stop-color="#67e8f9"/></linearGradient></defs></svg>`;
+  const appLogoSvg = `<svg width="26" height="26" viewBox="0 0 100 100" style="vertical-align:middle;margin-right:9px;border-radius:7px;flex-shrink:0"><rect width="100" height="100" rx="24" fill="#141420" stroke="rgba(139,92,246,0.45)" stroke-width="4"/><path d="M28 54 l16 16 l30 -38" stroke="url(#logoGrad)" stroke-width="12" fill="none" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="logoGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient></defs></svg>`;
+
+  function uiIcon(name) {
+    const icons = {
+      back: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+      plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+      search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+      calendar: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
+      chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>',
+      alert: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>',
+      upload: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
+      shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+      settings: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+      chevron: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>',
+    };
+    return icons[name] || '';
+  }
+
+  function progressRing(pct, target = 75, size = 68) {
+    const val = pct === null || pct === undefined ? 0 : Math.max(0, Math.min(100, pct));
+    const r = (size - 8) / 2;
+    const c = 2 * Math.PI * r;
+    const offset = c - (val / 100) * c;
+    const color = pct === null || pct === undefined ? 'var(--muted)' : pctColor(pct, target);
+    return `
+    <div class="progress-ring-wrap" style="width:${size}px;height:${size}px">
+      <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="transform:rotate(-90deg)">
+        <circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="var(--card-border)" stroke-width="6"/>
+        <circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="${color}" stroke-width="6"
+          stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"/>
+      </svg>
+    </div>`;
+  }
 
   function topbar(title, opts = {}) {
     return `<div class="topbar">
-      ${opts.back ? `<button class="icon-btn" data-action="back">←</button>` : ''}
+      ${opts.back ? `<button class="icon-btn" data-action="back" aria-label="Back">${uiIcon('back')}</button>` : ''}
       <h1 style="display:flex;align-items:center">${opts.logo ? appLogoSvg : ''}<span>${esc(title)}</span></h1>
       ${opts.right || ''}
     </div>`;
@@ -118,23 +150,26 @@ const Render = (() => {
     ${topbar('CR Attendance', { logo: true })}
     <div class="content">
       <div class="card glow">
-        <div class="row between">
-          <div>
-            <div class="stat-label">Overall class attendance</div>
-            <div class="stat-num">${pctStr(d.overallPct)}</div>
+        <div class="row between" style="align-items:center">
+          <div class="row" style="gap:14px">
+            ${progressRing(d.overallPct, d.threshold, 64)}
+            <div>
+              <div class="stat-label">Overall Class Attendance</div>
+              <div class="stat-num">${pctStr(d.overallPct)}</div>
+            </div>
           </div>
           ${d.currentMonthPct !== undefined && d.currentMonthPct !== null ? `
           <div style="text-align:right">
-            <div class="stat-label">This Month (${esc(d.currentMonthShort || '')})</div>
-            <div class="stat-num" style="font-size:22px;color:${pctColor(d.currentMonthPct, d.threshold)}">${pctStr(d.currentMonthPct)}</div>
-            <a href="#/monthly" class="sub" style="text-decoration:none;color:var(--accent2);display:inline-block;margin-top:2px">Monthly Stats &rarr;</a>
+            <div class="stat-label">${esc(d.currentMonthShort || 'This Month')}</div>
+            <div class="stat-num" style="font-size:21px;color:${pctColor(d.currentMonthPct, d.threshold)}">${pctStr(d.currentMonthPct)}</div>
+            <a href="#/monthly" class="sub" style="text-decoration:none;color:var(--accent2);font-weight:600;display:inline-block;margin-top:3px">Monthly &rarr;</a>
           </div>` : ''}
         </div>
       </div>
       <div class="grid-3">
-        <div class="card"><div class="stat-num">${d.totalStudents}</div><div class="stat-label">Students</div></div>
-        <div class="card"><div class="stat-num" style="color:var(--present);font-size:24px">${d.presentToday}</div><div class="stat-label">Present today</div></div>
-        <div class="card"><div class="stat-num" style="color:var(--absent)">${d.absentToday}</div><div class="stat-label">Absent today</div></div>
+        <div class="kpi-tile"><div class="stat-num" style="font-size:24px">${d.totalStudents}</div><div class="stat-label">Students</div></div>
+        <div class="kpi-tile"><div class="stat-num" style="color:var(--present);font-size:24px">${d.presentToday}</div><div class="stat-label">Present today</div></div>
+        <div class="kpi-tile"><div class="stat-num" style="color:var(--absent);font-size:24px">${d.absentToday}</div><div class="stat-label">Absent today</div></div>
       </div>
 
       <div class="section-title">Today &middot; ${esc(d.todayDayName)}</div>
@@ -211,15 +246,18 @@ const Render = (() => {
 
   // ---------------- Students ----------------
   function studentsList(d) {
-    const sortLabels = { name: 'Name', roll: 'Roll No', low: 'Lowest %', high: 'Highest %' };
-    const sortLabel = sortLabels[d.sort] || 'Name';
+    const sortLabels = { roll: 'Roll No', name: 'Name', low: 'Lowest %', high: 'Highest %' };
+    const sortLabel = sortLabels[d.sort] || 'Roll No';
     return `
     ${topbar('Students', { right: `<button class="icon-btn" data-action="open-sort" title="Tap to toggle sort">Sort: ${sortLabel}</button>` })}
     <div class="content">
-      <input id="student-search" placeholder="Search name, roll or register no." value="${esc(d.query||'')}" />
+      <div class="search-wrap">
+        ${uiIcon('search')}
+        <input id="student-search" placeholder="Search name, roll or register no." value="${esc(d.query||'')}" />
+      </div>
       <div class="tabbar" style="margin-top:10px;margin-bottom:6px">
-        <span class="chip ${(!d.sort||d.sort==='name')?'active':''}" data-action="set-student-sort" data-sort="name">Name</span>
-        <span class="chip ${d.sort==='roll'?'active':''}" data-action="set-student-sort" data-sort="roll">Roll No</span>
+        <span class="chip ${(!d.sort || d.sort==='roll')?'active':''}" data-action="set-student-sort" data-sort="roll">Attendance Order (Roll #)</span>
+        <span class="chip ${d.sort==='name'?'active':''}" data-action="set-student-sort" data-sort="name">Name</span>
         <span class="chip ${d.sort==='low'?'active':''}" data-action="set-student-sort" data-sort="low">Lowest %</span>
         <span class="chip ${d.sort==='high'?'active':''}" data-action="set-student-sort" data-sort="high">Highest %</span>
       </div>
@@ -227,10 +265,10 @@ const Render = (() => {
         ${d.students.length === 0 ? `<div class="empty">No students found.</div>` :
         d.students.map(s => `
         <a href="#/students/${s.id}" class="list-item" style="text-decoration:none;color:inherit">
-          <div class="avatar">${initials(s.name)}</div>
+          <div class="avatar" style="font-weight:700">${esc(s.rollNo || initials(s.name))}</div>
           <div style="flex:1">
             <div class="name">${esc(s.name)}</div>
-            <div class="sub">Roll ${esc(s.rollNo||'—')}${s.regNo ? ' · ' + esc(s.regNo) : ''}</div>
+            <div class="sub">Roll #${esc(s.rollNo||'—')}${s.regNo ? ' · ' + esc(s.regNo) : ''}</div>
           </div>
           <div style="text-align:right">
             <div class="name" style="color:${s.pct===null?'var(--text-dim)':pctColor(s.pct, d.threshold)}">${pctStr(s.pct)}</div>
@@ -252,6 +290,13 @@ const Render = (() => {
   function studentDetail(d) {
     const s = d.student;
     const subEntries = Object.entries(d.stats.subjects || {}).sort((a,b)=>a[0].localeCompare(b[0]));
+    const log = d.absenceLog || { totalAbsentPeriods: 0, totalAbsentDays: 0, fullDaysCount: 0, halfDaysCount: 0, partialDaysCount: 0, absentDates: [], byMonth: [], bySubject: [] };
+    const monthFilter = d.absenceMonthFilter || 'all';
+    const activeTab = d.activeTab || 'all';
+    const filteredAbsentDates = monthFilter === 'all'
+      ? log.absentDates
+      : log.absentDates.filter(day => day.monthKey === monthFilter);
+
     return `
     ${topbar(s.name, { back: true, right: `<button class="icon-btn" data-action="edit-student" data-id="${s.id}">Edit</button>` })}
     <div class="content">
@@ -274,72 +319,209 @@ const Render = (() => {
         <div class="row between" style="margin-top:10px">
           <span class="small muted">Roll ${esc(s.rollNo||'—')} ${s.regNo ? '· Reg. ' + esc(s.regNo) : ''}</span>
         </div>
-        <button class="btn primary block" style="margin-top:12px" data-action="export-student-card" data-id="${s.id}">Export Report Card as Image</button>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn primary block" data-action="export-student-card" data-id="${s.id}">Export Card (PNG)</button>
+          ${log.totalAbsentPeriods > 0 ? `
+          <button class="btn block" data-action="copy-student-absence-notice" data-id="${s.id}">📋 Copy Absences</button>
+          ` : ''}
+        </div>
       </div>
 
-      <div class="section-title">Monthly Attendance Percentage</div>
-      <div>
-        ${(!d.monthlyStats || d.monthlyStats.length === 0) ? `<div class="card"><div class="empty small">No monthly records yet.</div></div>` :
-          d.monthlyStats.map(m => {
-            const cls = pctClass(m.pct, d.threshold);
-            return `
-            <div class="sub-card">
-              <div class="sub-card-header">
-                <div>
-                  <div class="name">${esc(m.label)}</div>
-                  <div class="sub">${m.total} class(es) conducted</div>
-                </div>
-                <div style="text-align:right">
-                  <div class="name" style="color:${m.pct===null?'var(--text-dim)':pctColor(m.pct, d.threshold)}">${pctStr(m.pct)}</div>
-                  ${marginBadge(m.margin)}
-                </div>
-              </div>
-              <div class="bar-track" style="margin-bottom:8px">
-                <div class="bar-fill ${cls}" style="width:${m.pct===null?0:Math.min(100,m.pct)}%"></div>
-              </div>
-              <div class="sub-metrics">
-                <span>Total: <b>${m.total}</b></span>
-                <span style="color:var(--present)">Attended: <b>${m.present}</b></span>
-                <span style="color:${m.absent > 0 ? 'var(--absent)' : 'inherit'}">Missed: <b>${m.absent}</b></span>
-              </div>
-            </div>`;
-          }).join('')}
+      <!-- Navigation & Collapse Filter Bar -->
+      <div class="tabbar" style="margin-top:14px;margin-bottom:12px;overflow-x:auto">
+        <button class="chip ${activeTab === 'all' ? 'active' : ''}" data-action="switch-student-tab" data-tab="all" data-id="${s.id}" style="font-weight:600">
+          📑 All Sections
+        </button>
+        <button class="chip ${activeTab === 'absentees' ? 'active' : ''}" data-action="switch-student-tab" data-tab="absentees" data-id="${s.id}" style="font-weight:600">
+          🚨 Absentee Log (${log.totalAbsentDays}d)
+        </button>
+        <button class="chip ${activeTab === 'monthly' ? 'active' : ''}" data-action="switch-student-tab" data-tab="monthly" data-id="${s.id}" style="font-weight:600">
+          📅 Monthly Stats (${d.monthlyStats ? d.monthlyStats.length : 0}m)
+        </button>
+        <button class="chip ${activeTab === 'subjects' ? 'active' : ''}" data-action="switch-student-tab" data-tab="subjects" data-id="${s.id}" style="font-weight:600">
+          📚 Subjects (${subEntries.length})
+        </button>
       </div>
 
-      <div class="section-title">Subject Breakdown &amp; Margins</div>
-      <div>
-        ${subEntries.length === 0 ? `<div class="card"><div class="empty small">No attendance recorded yet.</div></div>` :
-          subEntries.map(([code, v]) => {
-            const subName = d.subjectNames[code] || code;
-            const cls = pctClass(v.pct, d.threshold);
-            return `
-            <div class="sub-card">
-              <div class="sub-card-header">
-                <div>
-                  <div class="name">${esc(subName)}</div>
-                  <div class="sub">${esc(code)}</div>
+      <!-- Section 1: Collapsible Absentee Log -->
+      ${(activeTab === 'all' || activeTab === 'absentees') ? `
+      <details class="collapse-card" id="student-section-absentees" open>
+        <summary class="collapse-header">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:16px">🚨</span>
+            <span>Absentee Log &amp; Missed Classes</span>
+            ${log.totalAbsentPeriods > 0 ? `
+            <span class="badge ${log.fullDaysCount > 0 ? 'absent' : 'warn'}" style="font-size:11px">
+              ${log.totalAbsentDays}d &middot; ${log.totalAbsentPeriods} classes
+            </span>` : `<span class="badge present" style="font-size:11px">100% Present</span>`}
+          </div>
+          <span class="collapse-arrow">▼</span>
+        </summary>
+        <div class="collapse-content">
+          ${log.totalAbsentPeriods === 0 ? `
+          <div style="border-left:4px solid var(--present);background:rgba(52,211,153,0.08);padding:12px;border-radius:10px;margin:6px 0">
+            <div style="font-weight:700;color:var(--present)">🌟 100% Perfect Attendance</div>
+            <div class="small muted" style="margin-top:2px">No missed classes recorded for this student across the semester!</div>
+          </div>
+          ` : `
+          <div class="grid-3" style="margin-top:6px;margin-bottom:10px">
+            <div class="sub-card" style="margin:0;padding:10px;text-align:center">
+              <div class="stat-num" style="font-size:19px;color:var(--absent)">${log.totalAbsentPeriods}</div>
+              <div class="stat-label" style="font-size:11px">Classes Missed</div>
+            </div>
+            <div class="sub-card" style="margin:0;padding:10px;text-align:center">
+              <div class="stat-num" style="font-size:19px;color:var(--warn)">${log.totalAbsentDays}</div>
+              <div class="stat-label" style="font-size:11px">Days Absent</div>
+            </div>
+            <div class="sub-card" style="margin:0;padding:10px;text-align:center">
+              <div class="stat-num" style="font-size:19px">${log.fullDaysCount}</div>
+              <div class="stat-label" style="font-size:11px">Full Days</div>
+            </div>
+          </div>
+
+          ${log.byMonth.length > 1 ? `
+          <div class="tabbar" style="margin-bottom:10px">
+            <button class="chip ${monthFilter === 'all' ? 'active' : ''}" data-action="filter-student-absence-month" data-month="all" style="font-size:12px;font-weight:600">
+              All (${log.totalAbsentDays}d)
+            </button>
+            ${log.byMonth.map(m => `
+            <button class="chip ${monthFilter === m.key ? 'active' : ''}" data-action="filter-student-absence-month" data-month="${m.key}" style="font-size:12px;font-weight:600">
+              ${m.label.split(' ')[0]} (${m.days}d)
+            </button>`).join('')}
+          </div>` : ''}
+
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${filteredAbsentDates.map(day => {
+              const badgeClass = day.sessionType === 'FULL_DAY' ? 'absent' : (day.sessionType === 'FORENOON' || day.sessionType === 'AFTERNOON' ? 'warn' : 'muted');
+              return `
+              <div class="sub-card" style="margin-bottom:0">
+                <div class="sub-card-header" style="margin-bottom:6px">
+                  <div>
+                    <div class="name" style="font-size:14px">
+                      ${fmtDate(day.date)} <span class="muted" style="font-size:12px;font-weight:normal">(${day.dayName})</span>
+                    </div>
+                    <div class="sub" style="font-size:12px">
+                      Missed <b>${day.absentCount}</b> period${day.absentCount > 1 ? 's' : ''} ${day.totalConducted ? `out of ${day.totalConducted} classes` : ''}
+                    </div>
+                  </div>
+                  <span class="badge ${badgeClass}" style="font-size:11px">
+                    ${esc(day.sessionLabel)}
+                  </span>
                 </div>
-                <div style="text-align:right">
-                  <div class="name" style="color:${v.pct===null?'var(--text-dim)':pctColor(v.pct, d.threshold)}">${pctStr(v.pct)}</div>
-                  ${subjectMarginChip(v)}
+
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                  ${day.periods.map(p => `
+                  <div style="background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.25);border-radius:8px;padding:4px 8px;font-size:12px;display:inline-flex;align-items:center;gap:6px">
+                    <span style="font-weight:700;color:var(--absent)">P${p.period}</span>
+                    <span style="color:var(--text)">${esc(p.subjectName || p.subjectCode)}</span>
+                    <span class="muted" style="font-size:10.5px">(${esc(p.subjectCode)})</span>
+                  </div>`).join('')}
                 </div>
-              </div>
-              <div class="bar-track" style="margin-bottom:8px">
-                <div class="bar-fill ${cls}" style="width:${v.pct===null?0:Math.min(100,v.pct)}%"></div>
-              </div>
-              <div class="sub-metrics">
-                <span>Conducted: <b>${v.conducted ?? v.total}</b></span>
-                <span style="color:var(--present)">Present: <b>${v.present}</b></span>
-                <span style="color:var(--absent)">Absent: <b>${v.absent}</b></span>
-              </div>
-              ${v.allocated ? `
-              <div style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(103,232,249,0.08);border:1px solid rgba(103,232,249,0.15)">
-                <span style="color:var(--accent2);font-size:11.5px">Semester Planned Periods: <b>${v.allocated}</b> &middot; Remaining: <b>${Math.max(0, v.allocated - v.conducted)}</b></span>
-              </div>` : `
-              <div style="margin-top:8px;font-size:11.5px" class="muted">Semester quota not set for this subject.</div>`}
-            </div>`;
-          }).join('')}
-      </div>
+
+                <div style="display:flex;justify-content:flex-end;margin-top:8px">
+                  <a href="#/calendar/${day.date}" style="font-size:11.5px;color:var(--accent);text-decoration:none;font-weight:600">
+                    View Day Attendance &rarr;
+                  </a>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+          `}
+        </div>
+      </details>
+      ` : ''}
+
+      <!-- Section 2: Collapsible Monthly Attendance Stats -->
+      ${(activeTab === 'all' || activeTab === 'monthly') ? `
+      <details class="collapse-card" id="student-section-monthly" ${activeTab === 'monthly' ? 'open' : ''}>
+        <summary class="collapse-header">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:16px">📅</span>
+            <span>Monthly Attendance Percentage</span>
+            <span class="badge ${pctClass(d.stats.pct, d.threshold) === 'bad' ? 'absent' : 'present'}" style="font-size:11px">
+              ${d.monthlyStats ? d.monthlyStats.length : 0} Month(s)
+            </span>
+          </div>
+          <span class="collapse-arrow">▼</span>
+        </summary>
+        <div class="collapse-content">
+          ${(!d.monthlyStats || d.monthlyStats.length === 0) ? `<div class="empty small">No monthly records yet.</div>` :
+            d.monthlyStats.map(m => {
+              const cls = pctClass(m.pct, d.threshold);
+              return `
+              <div class="sub-card">
+                <div class="sub-card-header">
+                  <div>
+                    <div class="name">${esc(m.label)}</div>
+                    <div class="sub">${m.total} class(es) conducted</div>
+                  </div>
+                  <div style="text-align:right">
+                    <div class="name" style="color:${m.pct===null?'var(--text-dim)':pctColor(m.pct, d.threshold)}">${pctStr(m.pct)}</div>
+                    ${marginBadge(m.margin)}
+                  </div>
+                </div>
+                <div class="bar-track" style="margin-bottom:8px">
+                  <div class="bar-fill ${cls}" style="width:${m.pct===null?0:Math.min(100,m.pct)}%"></div>
+                </div>
+                <div class="sub-metrics">
+                  <span>Total: <b>${m.total}</b></span>
+                  <span style="color:var(--present)">Attended: <b>${m.present}</b></span>
+                  <span style="color:${m.absent > 0 ? 'var(--absent)' : 'inherit'}">Missed: <b>${m.absent}</b></span>
+                </div>
+              </div>`;
+            }).join('')}
+        </div>
+      </details>
+      ` : ''}
+
+      <!-- Section 3: Collapsible Subject Breakdown & Margins -->
+      ${(activeTab === 'all' || activeTab === 'subjects') ? `
+      <details class="collapse-card" id="student-section-subjects" ${activeTab === 'subjects' || activeTab === 'all' ? 'open' : ''}>
+        <summary class="collapse-header">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:16px">📚</span>
+            <span>Subject Breakdown &amp; Margins</span>
+            <span class="badge muted" style="font-size:11px">
+              ${subEntries.length} Subjects
+            </span>
+          </div>
+          <span class="collapse-arrow">▼</span>
+        </summary>
+        <div class="collapse-content">
+          ${subEntries.length === 0 ? `<div class="empty small">No attendance recorded yet.</div>` :
+            subEntries.map(([code, v]) => {
+              const subName = d.subjectNames[code] || code;
+              const cls = pctClass(v.pct, d.threshold);
+              return `
+              <div class="sub-card">
+                <div class="sub-card-header">
+                  <div>
+                    <div class="name">${esc(subName)}</div>
+                    <div class="sub">${esc(code)}</div>
+                  </div>
+                  <div style="text-align:right">
+                    <div class="name" style="color:${v.pct===null?'var(--text-dim)':pctColor(v.pct, d.threshold)}">${pctStr(v.pct)}</div>
+                    ${subjectMarginChip(v)}
+                  </div>
+                </div>
+                <div class="bar-track" style="margin-bottom:8px">
+                  <div class="bar-fill ${cls}" style="width:${v.pct===null?0:Math.min(100,v.pct)}%"></div>
+                </div>
+                <div class="sub-metrics">
+                  <span>Conducted: <b>${v.conducted ?? v.total}</b></span>
+                  <span style="color:var(--present)">Present: <b>${v.present}</b></span>
+                  <span style="color:var(--absent)">Absent: <b>${v.absent}</b></span>
+                </div>
+                ${v.allocated ? `
+                <div style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(103,232,249,0.08);border:1px solid rgba(103,232,249,0.15)">
+                  <span style="color:var(--accent2);font-size:11.5px">Semester Planned Periods: <b>${v.allocated}</b> &middot; Remaining: <b>${Math.max(0, v.allocated - v.conducted)}</b></span>
+                </div>` : `
+                <div style="margin-top:8px;font-size:11.5px" class="muted">Semester quota not set for this subject.</div>`}
+              </div>`;
+            }).join('')}
+        </div>
+      </details>
+      ` : ''}
 
       <div class="section-title">Recent days</div>
       <div class="card">
@@ -360,16 +542,18 @@ const Render = (() => {
     return `
     ${topbar(d.student ? 'Edit student' : 'Add student', { back: true })}
     <div class="content">
-      <label>Full name</label>
-      <input id="f-name" value="${esc(s.name||'')}" placeholder="Student name" />
-      <label>Register number</label>
-      <input id="f-regno" value="${esc(s.regNo||'')}" placeholder="e.g. 23EDXXX" />
-      <label>Roll number</label>
-      <input id="f-rollno" value="${esc(s.rollNo||'')}" placeholder="e.g. 1" />
-      <div class="btn-row" style="margin-top:20px">
-        <button class="btn primary block" data-action="save-student" data-id="${s.id||''}">Save</button>
+      <div class="card">
+        <label style="margin-top:0">Full name</label>
+        <input id="f-name" value="${esc(s.name||'')}" placeholder="Student name" />
+        <label>Register number</label>
+        <input id="f-regno" value="${esc(s.regNo||'')}" placeholder="e.g. 23EDXXX" />
+        <label>Roll number</label>
+        <input id="f-rollno" value="${esc(s.rollNo||'')}" placeholder="e.g. 1" />
+        <div class="btn-row" style="margin-top:20px">
+          <button class="btn primary block" data-action="save-student" data-id="${s.id||''}">Save</button>
+        </div>
+        ${d.student ? `<button class="btn danger block" style="margin-top:10px" data-action="delete-student" data-id="${s.id}">Remove student</button>` : ''}
       </div>
-      ${d.student ? `<button class="btn danger block" style="margin-top:10px" data-action="delete-student" data-id="${s.id}">Remove student</button>` : ''}
     </div>`;
   }
 
@@ -513,8 +697,13 @@ const Render = (() => {
       <div class="card">
         ${d.rows.map(r => `
         <div class="mark-row">
-          <div class="row"><div class="avatar" style="width:30px;height:30px;font-size:11px">${initials(r.name)}</div>
-            <span class="name" style="font-size:14px">${esc(r.name)}</span></div>
+          <div class="row" style="align-items:center;gap:10px">
+            <div class="avatar" style="width:32px;height:32px;font-size:12px;font-weight:700;background:var(--card-sub);color:var(--accent)">${r.rollNo ? esc(r.rollNo) : initials(r.name)}</div>
+            <div>
+              <span class="name" style="font-size:14px;font-weight:600">${esc(r.name)}</span>
+              ${r.rollNo ? `<div class="sub" style="font-size:11px;color:var(--text-dim)">Roll #${esc(r.rollNo)}</div>` : ''}
+            </div>
+          </div>
           <div class="toggle-pa" data-student="${r.studentId}">
             <button class="${r.status==='P'?'on p':''}" data-action="set-status" data-student="${r.studentId}" data-status="P">P</button>
             <button class="${r.status==='A'?'on a':''}" data-action="set-status" data-student="${r.studentId}" data-status="A">A</button>
@@ -555,11 +744,11 @@ const Render = (() => {
       <div class="card">
         ${d.rows.map(r => `
         <div class="mark-row">
-          <div class="row">
-            <div class="avatar" style="width:30px;height:30px;font-size:11px">${initials(r.name)}</div>
+          <div class="row" style="align-items:center;gap:10px">
+            <div class="avatar" style="width:32px;height:32px;font-size:12px;font-weight:700;background:var(--card-sub);color:var(--accent)">${r.rollNo ? esc(r.rollNo) : initials(r.name)}</div>
             <div>
-              <span class="name" style="font-size:14px">${esc(r.name)}</span>
-              ${r.rollNo ? `<span class="sub" style="font-size:11px;margin-left:6px;color:var(--text-dim)">#${esc(r.rollNo)}</span>` : ''}
+              <span class="name" style="font-size:14px;font-weight:600">${esc(r.name)}</span>
+              ${r.rollNo ? `<div class="sub" style="font-size:11px;color:var(--text-dim)">Roll #${esc(r.rollNo)}</div>` : ''}
             </div>
           </div>
           <div class="toggle-pa" data-student="${r.studentId}">
@@ -577,19 +766,90 @@ const Render = (() => {
 
   // ---------------- Subjects ----------------
   function subjectsList(d) {
+    const validPcts = (d.subjects || []).map(s => s.pct).filter(p => p !== null && p !== undefined);
+    const avgPct = validPcts.length ? validPcts.reduce((a, b) => a + b, 0) / validPcts.length : null;
+    const totalCount = d.totalCount !== undefined ? d.totalCount : d.subjects.length;
+
     return `
-    ${topbar('Subjects')}
+    ${topbar('Subjects', { right: `<button class="icon-btn primary" data-action="add-subject">${uiIcon('plus')} Add Subject</button>` })}
+    <div class="content">
+      <div class="card glow" style="padding:14px 16px">
+        <div class="row between">
+          <div>
+            <div class="stat-label">Active Subjects</div>
+            <div class="stat-num" style="font-size:24px">${totalCount}</div>
+          </div>
+          <div style="text-align:right">
+            <div class="stat-label">Average Attendance</div>
+            <div class="stat-num" style="font-size:22px;color:${avgPct===null?'var(--text-dim)':pctColor(avgPct, d.threshold)}">${pctStr(avgPct)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="search-wrap" style="margin-bottom:12px">
+        ${uiIcon('search')}
+        <input id="subject-search" placeholder="Search by subject code or name..." value="${esc(d.query||'')}" />
+      </div>
+
+      ${d.subjects.length === 0 ? `
+      <div class="card">
+        <div class="empty">
+          <div style="font-weight:600;margin-bottom:6px">${d.query ? 'No matching subjects' : 'No subjects yet'}</div>
+          <div class="small muted" style="margin-bottom:14px">${d.query ? 'Try a different search term.' : 'Add your first subject or import an Excel file.'}</div>
+          ${!d.query ? `<button class="btn primary sm" data-action="add-subject">${uiIcon('plus')} Add Subject</button>` : ''}
+        </div>
+      </div>` :
+      d.subjects.map(s => {
+        const cls = pctClass(s.pct, d.threshold);
+        return `
+        <a href="#/subjects/${encodeURIComponent(s.code)}" class="subject-list-card">
+          <div class="row between" style="align-items:flex-start">
+            <div style="min-width:0;flex:1">
+              <div class="row" style="gap:8px;margin-bottom:4px">
+                <span class="subject-code-tag">${esc(s.code)}</span>
+                ${s.conducted ? `<span class="small muted">${s.conducted} period${s.conducted===1?'':'s'}${s.allocated ? ` / ${s.allocated}` : ''}</span>` : `<span class="small muted">No classes yet</span>`}
+              </div>
+              <div class="name">${esc(s.name)}</div>
+            </div>
+            <div style="text-align:right;flex-shrink:0">
+              <div class="stat-num" style="font-size:20px;color:${s.pct===null?'var(--text-dim)':pctColor(s.pct, d.threshold)}">${pctStr(s.pct)}</div>
+            </div>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill ${cls}" style="width:${s.pct===null?0:Math.min(100,s.pct)}%"></div>
+          </div>
+        </a>`;
+      }).join('')}
+    </div>
+    <button class="fab" data-action="add-subject" aria-label="Add Subject">+</button>`;
+  }
+
+  function subjectForm(d) {
+    const s = d.subject || null;
+    const isEdit = !!s;
+    return `
+    ${topbar(isEdit ? `Edit ${s.code}` : 'Add Subject', { back: true })}
     <div class="content">
       <div class="card">
-        ${d.subjects.length === 0 ? `<div class="empty">No subjects yet — import an Excel file first.</div>` :
-        d.subjects.map(s => `
-        <a href="#/subjects/${encodeURIComponent(s.code)}" class="list-item" style="text-decoration:none;color:inherit">
-          <div style="flex:1">
-            <div class="name">${esc(s.code)}</div>
-            <div class="sub">${esc(s.name)}</div>
-          </div>
-          <div class="name" style="color:${s.pct===null?'var(--text-dim)':pctColor(s.pct, d.threshold)}">${pctStr(s.pct)}</div>
-        </a>`).join('')}
+        <label style="margin-top:0">Subject Code</label>
+        <input id="sf-code" value="${esc(s ? s.code : '')}" placeholder="e.g. CS301 or AMED" ${isEdit ? 'readonly style="opacity:0.65;cursor:not-allowed"' : ''} />
+        ${isEdit ? `<div class="sub" style="font-size:11.5px">Subject code cannot be changed after creation.</div>` : ''}
+
+        <label>Subject Name</label>
+        <input id="sf-name" value="${esc(s ? s.name : '')}" placeholder="e.g. Applied Mathematics for Engineering Design" />
+
+        <label>Semester Planned Periods <span class="muted" style="font-weight:400">(optional)</span></label>
+        <input id="sf-allocated" type="number" min="1" max="500" value="${esc(d.allocated || '')}" placeholder="e.g. 45" />
+
+        <div class="btn-row" style="margin-top:20px">
+          <button class="btn primary block" data-action="save-subject" data-code="${esc(s ? s.code : '')}">
+            ${isEdit ? 'Save Changes' : 'Add Subject'}
+          </button>
+        </div>
+        ${isEdit ? `
+        <button class="btn danger block" style="margin-top:10px" data-action="delete-subject" data-code="${esc(s.code)}">
+          Remove Subject
+        </button>` : ''}
       </div>
     </div>`;
   }
@@ -601,7 +861,7 @@ const Render = (() => {
     else if (filter === 'above') displayedStudents = d.students.filter(s => s.pct !== null && s.pct >= (d.threshold || 75));
 
     return `
-    ${topbar(d.code, { back: true })}
+    ${topbar(d.code, { back: true, right: `<button class="icon-btn" data-action="edit-subject" data-code="${esc(d.code)}">Edit</button>` })}
     <div class="content">
       <div class="card glow">
         <div class="stat-label">${esc(d.name)}</div>
@@ -621,26 +881,37 @@ const Render = (() => {
         <button class="btn primary block" style="margin-top:12px" data-action="export-subject-card" data-code="${esc(d.code)}">Export Subject Stats as Image</button>
       </div>
 
-      <div class="section-title">Monthly Attendance Trend</div>
-      <div class="card">
-        ${(!d.monthlyStats || d.monthlyStats.length === 0) ? `<div class="empty small">No monthly records yet.</div>` :
-          d.monthlyStats.map(m => {
-            const cls = pctClass(m.pct, d.threshold);
-            return `
-            <div class="list-item" style="padding:10px 0">
-              <div style="flex:1">
-                <div class="name" style="font-size:14px">${esc(m.label)}</div>
-                <div class="sub">${m.conducted} classes conducted &middot; <span style="color:var(--present)">${m.present}P</span> / <span style="color:${m.absent > 0 ? 'var(--absent)' : 'inherit'}">${m.absent}A</span></div>
-                <div class="bar-track" style="margin-top:6px">
-                  <div class="bar-fill ${cls}" style="width:${m.pct===null?0:Math.min(100,m.pct)}%"></div>
+      <details class="collapse-card" open style="margin-top:14px">
+        <summary class="collapse-header">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span style="font-size:16px">📅</span>
+            <span>Monthly Attendance Trend</span>
+            <span class="badge present" style="font-size:11px">
+              ${d.monthlyStats ? d.monthlyStats.length : 0} Months &middot; ${d.conducted || 0} Classes
+            </span>
+          </div>
+          <span class="collapse-arrow">▼</span>
+        </summary>
+        <div class="collapse-content">
+          ${(!d.monthlyStats || d.monthlyStats.length === 0) ? `<div class="empty small">No monthly records yet.</div>` :
+            d.monthlyStats.map(m => {
+              const cls = pctClass(m.pct, d.threshold);
+              return `
+              <div class="list-item" style="padding:10px 0">
+                <div style="flex:1">
+                  <div class="name" style="font-size:14px">${esc(m.label)}</div>
+                  <div class="sub">${m.conducted} classes conducted &middot; <span style="color:var(--present)">${m.present}P</span> / <span style="color:${m.absent > 0 ? 'var(--absent)' : 'inherit'}">${m.absent}A</span></div>
+                  <div class="bar-track" style="margin-top:6px">
+                    <div class="bar-fill ${cls}" style="width:${m.pct===null?0:Math.min(100,m.pct)}%"></div>
+                  </div>
                 </div>
-              </div>
-              <div style="text-align:right;margin-left:14px">
-                <div class="name" style="color:${m.pct===null?'var(--text-dim)':pctColor(m.pct, d.threshold)}">${pctStr(m.pct)}</div>
-              </div>
-            </div>`;
-          }).join('')}
-      </div>
+                <div style="text-align:right;margin-left:14px">
+                  <div class="name" style="color:${m.pct===null?'var(--text-dim)':pctColor(m.pct, d.threshold)}">${pctStr(m.pct)}</div>
+                </div>
+              </div>`;
+            }).join('')}
+        </div>
+      </details>
 
       <div class="section-title">Filter Students</div>
       <div class="tabbar" style="margin-bottom:10px">
@@ -654,10 +925,10 @@ const Render = (() => {
         ${displayedStudents.length === 0 ? `<div class="empty small">No students in this view.</div>` :
           displayedStudents.map(s => `
           <a href="#/students/${s.studentId}" class="list-item" style="text-decoration:none;color:inherit">
-            <div class="avatar">${initials(s.name)}</div>
+            <div class="avatar" style="font-weight:700">${esc(s.rollNo || initials(s.name))}</div>
             <div style="flex:1">
               <div class="name">${esc(s.name)}</div>
-              <div class="sub">Conducted: ${s.total} &middot; <span style="color:var(--present)">${s.present}P</span> / <span style="color:var(--absent)">${s.absent}A</span></div>
+              <div class="sub">${s.rollNo ? `Roll #${esc(s.rollNo)} &middot; ` : ''}Attended: <b>${s.present}</b>/${s.total} &middot; <span style="color:${s.absent > 0 ? 'var(--absent)' : 'inherit'}">${s.absent} absent</span></div>
             </div>
             <div style="text-align:right">
               <div class="name" style="color:${s.pct===null?'var(--text-dim)':pctColor(s.pct, d.threshold)}">${pctStr(s.pct)}</div>
@@ -851,7 +1122,7 @@ const Render = (() => {
         <div class="row" style="gap:8px">
           <select id="quick-student-export" style="flex:1">
             <option value="">Select a student...</option>
-            ${(d.studentsList || []).map(s => `<option value="${s.id}">${esc(s.name)} (${s.rollNo || '—'})</option>`).join('')}
+            ${(d.studentsList || []).map(s => `<option value="${s.id}">Roll #${esc(s.rollNo || '—')} &middot; ${esc(s.name)}</option>`).join('')}
           </select>
           <button class="btn" data-action="export-quick-student-card">Generate Image</button>
         </div>
@@ -1079,11 +1350,11 @@ const Render = (() => {
               const st = d.studentMap?.[s.studentId] || {};
               return `
               <a href="#/students/${s.studentId}" class="list-item" style="text-decoration:none;color:inherit">
-                <div class="avatar">${initials(st.name || 'Student')}</div>
+                <div class="avatar" style="font-weight:700">${esc(st.rollNo || initials(st.name || 'Student'))}</div>
                 <div style="flex:1">
                   <div class="name">${esc(st.name || s.studentId)}</div>
                   <div class="sub">
-                    Roll ${esc(st.rollNo || '—')} &middot;
+                    Roll #${esc(st.rollNo || '—')} &middot;
                     Attended: <b>${s.present}</b>/${s.total} &middot;
                     <span style="color:${s.absent > 0 ? 'var(--absent)' : 'inherit'}">${s.absent} absent</span>
                   </div>
@@ -1186,23 +1457,28 @@ const Render = (() => {
 
   // ---------------- More / Import / Settings ----------------
   function more() {
+    const items = [
+      { href: '#/monthly', icon: 'chart', title: 'Monthly Attendance Stats', sub: 'Month-by-month attendance & defaulters' },
+      { href: '#/reports', icon: 'chart', title: 'Reports & Export', sub: 'Subject table, PNG cards & Excel/CSV' },
+      { href: '#/calendar', icon: 'calendar', title: 'Academic Calendar', sub: 'Holidays, leaves & internal exams' },
+      { href: '#/low-attendance', icon: 'alert', title: 'Low Attendance', sub: 'Students below target threshold' },
+      { href: '#/import', icon: 'upload', title: 'Import / Re-sync Excel', sub: 'Master register or AI text paste' },
+      { href: '#/backup', icon: 'shield', title: 'Backup & Restore', sub: 'Export or restore JSON database' },
+      { href: '#/settings', icon: 'settings', title: 'Settings', sub: 'Theme, cloud sync, class info & reset' },
+    ];
     return `
     ${topbar('More')}
     <div class="content">
-      <div class="card">
-        <a href="#/monthly" class="list-item" style="text-decoration:none;color:inherit">
-          <div style="flex:1">
-            <div class="name">Monthly Attendance Stats</div>
-            <div class="sub">Month-by-month attendance percentage &amp; defaulters</div>
+      <div class="card" style="padding:6px 14px">
+        ${items.map(it => `
+        <a href="${it.href}" class="more-item">
+          <div class="more-icon">${uiIcon(it.icon)}</div>
+          <div style="flex:1;min-width:0">
+            <div class="name">${it.title}</div>
+            <div class="sub">${it.sub}</div>
           </div>
-          <span class="sub" style="font-size:16px">&rarr;</span>
-        </a>
-        <a href="#/reports" class="list-item" style="text-decoration:none;color:inherit"><div class="name">Reports</div></a>
-        <a href="#/calendar" class="list-item" style="text-decoration:none;color:inherit"><div class="name">Calendar</div></a>
-        <a href="#/low-attendance" class="list-item" style="text-decoration:none;color:inherit"><div class="name">Low attendance</div></a>
-        <a href="#/import" class="list-item" style="text-decoration:none;color:inherit"><div class="name">Import / Re-sync Excel</div></a>
-        <a href="#/backup" class="list-item" style="text-decoration:none;color:inherit"><div class="name">Backup &amp; restore</div></a>
-        <a href="#/settings" class="list-item" style="text-decoration:none;color:inherit"><div class="name">Settings</div></a>
+          <span class="muted">${uiIcon('chevron')}</span>
+        </a>`).join('')}
       </div>
     </div>`;
   }
@@ -1240,6 +1516,19 @@ const Render = (() => {
         <div style="background:rgba(103,232,249,0.08);border:1px solid rgba(103,232,249,0.25);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:12px;color:var(--text)">
           💡 <i>Note:</i> Today's attendance (<b>15/10/2026</b>) recorded in Master Attendance is automatically populated for each subject on the timetable!
         </div>
+
+        <div style="background:rgba(167,139,250,0.08);border:1px solid rgba(167,139,250,0.25);border-radius:10px;padding:12px;margin-bottom:14px">
+          <div style="font-weight:600;font-size:14px;color:var(--accent2);margin-bottom:4px">
+            ⚡ Quick Restore Pre-bundled Attendance (Up to 15/10/2026)
+          </div>
+          <div class="small muted" style="margin-bottom:10px">
+            Erased your app data? 1-Tap restore all 11 students in exact attendance order (#1 ANCY to #11 YUVAGANESH) and all 6,424 records from 01/07 to 15/10/2026 without needing to upload Excel!
+          </div>
+          <button class="btn primary block" data-action="restore-initial-data">
+            ⚡ Load Pre-bundled Records (01/07 to 15/10/2026)
+          </button>
+        </div>
+
         <input type="file" id="import-file" accept=".xlsx,.xls" />
       </div>
       <div id="import-result"></div>
@@ -1338,6 +1627,11 @@ const Render = (() => {
       <div class="row between small" style="margin-bottom:4px"><span>Already up to date</span><b>${r.duplicatesPrevented}</b></div>
       <div class="row between small" style="margin-bottom:4px"><span>Records to update</span><b style="color:var(--warn)">${r.updatedRecords}</b></div>
       <div class="row between small" style="margin-bottom:4px"><span>Conflicts (manual vs import)</span><b style="color:${r.potentialConflicts?'var(--absent)':'inherit'}">${r.potentialConflicts}</b></div>
+      ${r.timetableVersions ? `
+      <div class="row between small" style="margin-bottom:4px">
+        <span>Timetable versions</span>
+        <b style="color:var(--present)">${esc(r.timetableVersions)}</b>
+      </div>` : ''}
       ${r.hasMasterSheet ? `
       <div class="card" style="margin:10px 0;border-left:4px solid var(--accent);background:rgba(167,139,250,0.08)">
         <div style="font-weight:700;color:var(--accent)">📋 Master Attendance Sheet Included</div>
@@ -1466,6 +1760,16 @@ const Render = (() => {
 
       <div class="section-title">Data Management</div>
       <div class="card">
+        <div style="margin-bottom:14px;padding:12px;background:rgba(167,139,250,0.08);border-radius:10px;border:1px solid rgba(167,139,250,0.25)">
+          <div style="font-weight:600;font-size:14px;color:var(--accent2);display:flex;align-items:center;gap:6px">
+            <span>⚡ Load Up-to-Date Attendance (01/07 to 15/10/2026)</span>
+          </div>
+          <div class="small muted" style="margin-top:4px;margin-bottom:10px">
+            Instantly restores all 11 students in canonical attendance order (#1 ANCY to #11 YUVAGANESH), all 11 subjects, the new July 10 timetable, and 6,424 attendance records up to today (15/10/2026).
+          </div>
+          <button class="btn primary block" data-action="restore-initial-data">Restore Up-to-Date Attendance</button>
+        </div>
+
         <div style="margin-bottom:12px">
           <div style="font-weight:600;font-size:15px">Attendance Records</div>
           <div class="small muted" style="margin-top:2px">
@@ -1498,7 +1802,7 @@ const Render = (() => {
     topbar, bottomNav,
     dashboard, studentsList, studentDetail, studentForm,
     markHome, markPeriod, markSession,
-    subjectsList, subjectDetail,
+    subjectsList, subjectDetail, subjectForm,
     lowAttendance, calendarHome, calendarDay,
     reports, monthlyView, more, importHome, importPreview, importSuccess, renderAIParsedPreview, backup, settings,
     imagePreviewModal, confirmModal, promptModal, marginBadge,
