@@ -14,6 +14,13 @@
   // Transient (non-persisted) UI state
   const studentsState = { query: '', sort: 'roll' };
   const subjectsState = { query: '' };
+  let _statsCache = null;
+  function getStats() {
+    if (!_statsCache) {
+      _statsCache = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    }
+    return _statsCache;
+  }
   const markHomeState = { date: todayIso() };
   const calendarState = { date: todayIso() };
   const monthlyState = { selectedMonth: null, monthlyStudentFilter: 'all' };
@@ -132,10 +139,15 @@
 
   let _hasMigratedAttendance = false;
   async function loadCache() {
+    _statsCache = null;
     if (!_hasMigratedAttendance) {
       _hasMigratedAttendance = true;
       try {
-        await Norm.cleanupAndMigrate(DB);
+        const lastMigrated = await DB.getMeta('lastMigratedVersion', null);
+        if (lastMigrated !== '1.1.0') {
+          await Norm.cleanupAndMigrate(DB);
+          await DB.setMeta('lastMigratedVersion', '1.1.0');
+        }
       } catch (e) {
         console.warn('Startup attendance migration error:', e);
       }
@@ -315,17 +327,17 @@
   // Views
   // ------------------------------------------------------------------
   async function viewDashboard() {
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const stats = getStats();
     const overall = Calc.classOverall(stats);
     const today = todayIso();
     const dayName = Render.dayNameOf(today);
     const todayEvent = (cache.academicCalendar && cache.academicCalendar[today]) || null;
+    const todayRecs = cache.attendance.filter((a) => Norm.date(a.date) === today);
     const todaysTT = getTimetableForDate(today);
     const todayClasses = todaysTT.map((t) => {
       const subject = matchSubjectByNormCode(t.code);
       const code = subject ? subject.code : t.code;
-      const recs = cache.attendance.filter((a) =>
-        Norm.date(a.date) === today &&
+      const recs = todayRecs.filter((a) =>
         Norm.period(a.period) === t.period &&
         Norm.isSameSubject(a.subjectCode, t.code, cache.subjects, cache.timetable)
       );
@@ -337,7 +349,6 @@
         absent: recs.filter((r) => r.status === 'A').length,
       };
     });
-    const todayRecs = cache.attendance.filter((a) => Norm.date(a.date) === today);
     const activeStudents = cache.students.filter((s) => s.active !== false);
     const totalStudents = activeStudents.length || cache.students.length;
 
@@ -381,7 +392,7 @@
   }
 
   function filteredSortedStudents() {
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const stats = getStats();
     let list = cache.students.map((s) => ({ ...s, pct: Calc.studentOverall(stats, s.id, cache.threshold, cache.allocatedPeriods).pct }));
     const q = studentsState.query.trim().toLowerCase();
     if (q) {
@@ -420,7 +431,7 @@
     if (tab) studentDetailTab[s.id] = tab;
     const activeTab = studentDetailTab[s.id] || 'all';
     const sCanonId = s.id;
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const stats = getStats();
     const overall = Calc.studentOverall(stats, sCanonId, cache.threshold, cache.allocatedPeriods);
     const subjectNames = Object.fromEntries(cache.subjects.map((sub) => [sub.code, sub.name]));
     const byDate = new Map();
@@ -456,13 +467,12 @@
     const date = Norm.date(markHomeState.date);
     const dayName = Render.dayNameOf(date);
     const calendarEvent = (cache.academicCalendar && cache.academicCalendar[date]) || null;
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const dateRecs = cache.attendance.filter((a) => Norm.date(a.date) === date);
     const tt = getTimetableForDate(date);
     const classes = tt.map((t) => {
       const subject = matchSubjectByNormCode(t.code);
       const code = subject ? subject.code : t.code;
-      const recs = cache.attendance.filter((a) =>
-        Norm.date(a.date) === date &&
+      const recs = dateRecs.filter((a) =>
         Norm.period(a.period) === t.period &&
         Norm.isSameSubject(a.subjectCode, t.code, cache.subjects, cache.timetable)
       );
@@ -578,7 +588,7 @@
   }
 
   function getSubjectsWithStats() {
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const stats = getStats();
     const q = (subjectsState.query || '').trim().toLowerCase();
     let subjects = cache.subjects.map((s) => {
       const sum = Calc.subjectSummary(stats, s.code, cache.threshold, cache.allocatedPeriods);
@@ -631,7 +641,7 @@
 
   async function viewSubjectDetail(code, filter = 'all') {
     const subject = subjectByCode(code) || { code, name: code };
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const stats = getStats();
     const summary = Calc.subjectSummary(stats, subject.code, cache.threshold, cache.allocatedPeriods);
     let students = summary.students.map((r) => {
       const st = studentById(r.studentId) || {};
@@ -664,7 +674,7 @@
 
   async function viewLowAttendance() {
     const threshold = lowAttThreshold ?? cache.threshold;
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const stats = getStats();
     const rows = Calc.lowAttendance(stats, threshold).map((r) => ({ ...r, name: (studentById(r.studentId) || {}).name || '—' }));
     view().innerHTML = Render.lowAttendance({ threshold, rows });
   }
@@ -714,7 +724,7 @@
   }
 
   async function viewReports() {
-    const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+    const stats = getStats();
     const overall = Calc.classOverall(stats);
     const subjects = cache.subjects.map((s) => {
       const sum = Calc.subjectSummary(stats, s.code, cache.threshold, cache.allocatedPeriods);
@@ -961,7 +971,12 @@
       const row = markSessionState.rows.find((r) => r.studentId === studentId);
       if (row) {
         row.status = status;
-        rerenderMarkSession();
+        const wrap = btn.parentElement;
+        if (wrap) {
+          wrap.querySelectorAll('button').forEach((b) => {
+            b.className = b.dataset.status === status ? (status === 'P' ? 'on p' : 'on a') : '';
+          });
+        }
       }
       return;
     }
@@ -1120,8 +1135,15 @@
         if (!ok) return;
       }
       const row = markPeriodState.rows.find((r) => r.studentId === studentId);
-      if (row) row.status = row.status === status ? row.status : status;
-      rerenderMarkPeriod();
+      if (row) {
+        row.status = row.status === status ? row.status : status;
+        const wrap = btn.parentElement;
+        if (wrap) {
+          wrap.querySelectorAll('button').forEach((b) => {
+            b.className = b.dataset.status === row.status ? (row.status === 'P' ? 'on p' : 'on a') : '';
+          });
+        }
+      }
       return;
     }
     if (action === 'mark-all') {
@@ -1743,7 +1765,7 @@ This cannot be undone.`,
       const sId = btn.dataset.id;
       const student = studentById(sId);
       if (!student) return;
-      const stats = Calc.buildStats(cache.attendance, cache.academicCalendar);
+      const stats = getStats();
       const overall = Calc.studentOverall(stats, student.id, cache.threshold, cache.allocatedPeriods);
       const subjectNames = Object.fromEntries(cache.subjects.map((sub) => [sub.code, sub.name]));
       const absenceLog = Calc.studentAbsenceLog(cache.attendance, student, cache.students, cache.academicCalendar, subjectNames);
