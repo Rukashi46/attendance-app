@@ -8,8 +8,23 @@
   let cache = {
     students: [], subjects: [], timetable: [], attendance: [],
     threshold: 75, theme: 'system', classInfo: {}, lastImport: null,
-    allocatedPeriods: {}, syncConfig: { enabled: false, syncKey: '', autoSync: true }
+    allocatedPeriods: {}, timetableOverrides: {}, academicCalendar: {},
+    semesters: [], activeSemesterId: null,
+    syncConfig: { enabled: false, syncKey: '', autoSync: true }
   };
+
+  const DEFAULT_PERIOD_TIMES = {
+    1: '09.00-09.50', 2: '09.50-10.40', 3: '10.50-11.40', 4: '11.40-12.30',
+    5: '01.30-02.20', 6: '02.20-03.10', 7: '03.10-04.00', 8: '04.00-04.40',
+  };
+  const SPECIAL_ACTIVITIES = [
+    { code: 'SEMINAR', name: 'Seminar' },
+    { code: 'LIBRARY', name: 'Library' },
+    { code: 'PLACEMENT', name: 'Placement Training' },
+    { code: 'FREE', name: 'Free / Study Hour' },
+  ];
+  const timetableState = { day: null, effectiveDate: todayIso() };
+  let ttScanState = { imageBase64: '', mimeType: '', imageName: '', imagePreviewUrl: '', text: '', effectiveDate: todayIso(), result: null };
 
   // Transient (non-persisted) UI state
   const studentsState = { query: '', sort: 'roll' };
@@ -129,11 +144,67 @@
     return s ? (s.nameKey || Norm.nameKey(s.name)) : '';
   }
 
-  function getTimetableForDate(dateStr) {
-    if (typeof Norm !== 'undefined' && Norm.getTimetableForDate) {
-      return Norm.getTimetableForDate(dateStr, cache.timetable);
+  function getTimetableSubjectOptions() {
+    const map = new Map();
+    for (const s of cache.subjects) {
+      map.set(Norm.codeClean(s.code), { code: s.code, name: s.name || s.code });
     }
-    const dayName = Render.dayNameOf(dateStr);
+    for (const act of SPECIAL_ACTIVITIES) {
+      const key = Norm.codeClean(act.code);
+      if (!map.has(key)) map.set(key, act);
+    }
+    return [...map.values()].sort((a, b) => a.code.localeCompare(b.code));
+  }
+
+  function getTimetableRevisions() {
+    const getEffFrom = (e) => e.effectiveFrom || (e.version === 'old' ? '2026-07-01' : '2026-07-10');
+    return [...new Set(cache.timetable.map(getEffFrom))].sort();
+  }
+
+  function getActiveWeeklyTimetable(dayName, dateStr) {
+    const targetDate = dateStr || timetableState.effectiveDate || todayIso();
+    const getEffFrom = (e) => e.effectiveFrom || (e.version === 'old' ? '2026-07-01' : '2026-07-10');
+    const effDates = getTimetableRevisions();
+    let list = cache.timetable;
+    if (effDates.length > 0) {
+      let activeEff = effDates[0];
+      for (const eff of effDates) {
+        if (eff <= targetDate) activeEff = eff;
+      }
+      list = cache.timetable.filter((e) => getEffFrom(e) === activeEff);
+    }
+    if (dayName) {
+      list = list.filter((e) => e.day && e.day.toLowerCase() === dayName.toLowerCase());
+    }
+    return list;
+  }
+
+  async function ensureTimetableRevision(effectiveDate) {
+    const eff = Norm.date(effectiveDate || todayIso());
+    const getEffFrom = (e) => e.effectiveFrom || (e.version === 'old' ? '2026-07-01' : '2026-07-10');
+    const existingRev = cache.timetable.filter((e) => getEffFrom(e) === eff);
+    if (existingRev.length > 0) return existingRev;
+
+    // Clone the timetable active as of `eff` into a new permanent revision starting `eff`
+    const source = getActiveWeeklyTimetable(null, eff);
+    const cloned = source.map((e) => {
+      const copy = { ...e, effectiveFrom: eff, effectiveUntil: null, version: 'rev_' + eff };
+      delete copy.id;
+      return copy;
+    });
+    if (cloned.length > 0) {
+      await DB.putMany('timetable', cloned);
+      cache.timetable = await DB.getAll('timetable');
+    }
+    return cache.timetable.filter((e) => getEffFrom(e) === eff);
+  }
+
+  function getTimetableForDate(dateStr) {
+    const normDate = Norm.date(dateStr);
+    if (typeof Norm !== 'undefined' && Norm.getTimetableForDate) {
+      return Norm.getTimetableForDate(normDate, cache.timetable);
+    }
+    const dayName = Render.dayNameOf(normDate);
     return cache.timetable.filter((t) => t.day === dayName).sort((a, b) => a.period - b.period);
   }
 
@@ -205,7 +276,34 @@
     cache.classInfo = await DB.getMeta('classInfo', {});
     cache.lastImport = await DB.getMeta('lastImport', null);
     cache.allocatedPeriods = await DB.getMeta('allocatedPeriods', {});
+    cache.timetableOverrides = await DB.getMeta('timetableOverrides', {}) || {};
     cache.academicCalendar = await DB.getMeta('academicCalendar', {}) || {};
+    cache.semesters = await DB.getMeta('semesters', []) || [];
+    cache.activeSemesterId = await DB.getMeta('activeSemesterId', null);
+
+    // Ensure current semester is registered in semesters list (zero data loss for existing users)
+    if (!Array.isArray(cache.semesters) || cache.semesters.length === 0) {
+      const initId = 'sem_' + Date.now().toString(36);
+      const initName = (cache.classInfo && cache.classInfo.semester) ? String(cache.classInfo.semester).trim() : 'Semester 1';
+      cache.semesters = [{
+        id: initId,
+        name: initName || 'Semester 1',
+        startDate: '2026-07-01',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        summary: {
+          subjectsCount: cache.subjects.length,
+          timetableCount: cache.timetable.length,
+          attendanceCount: cache.attendance.length,
+        },
+      }];
+      cache.activeSemesterId = initId;
+      await DB.setMeta('semesters', cache.semesters);
+      await DB.setMeta('activeSemesterId', initId);
+    } else if (!cache.activeSemesterId || !cache.semesters.some((s) => s.id === cache.activeSemesterId)) {
+      cache.activeSemesterId = cache.semesters[0].id;
+      await DB.setMeta('activeSemesterId', cache.activeSemesterId);
+    }
     // Normalize syncConfig field names — fall back to hardcoded defaults if DB record is stale
     const sc = await DB.getMeta('syncConfig', null) || {};
     const SC_DEFAULTS = {
@@ -292,6 +390,9 @@
     [/^#\/subjects\/([^/]+)\/edit$/, (m) => viewSubjectForm(decodeURIComponent(m[1]))],
     [/^#\/subjects\/([^/]+)$/, (m) => viewSubjectDetail(decodeURIComponent(m[1]))],
     [/^#\/subjects$/, viewSubjects],
+    [/^#\/timetable$/, viewTimetable],
+    [/^#\/ai-scan-timetable$/, viewAITimetableScan],
+    [/^#\/semesters$/, viewSemesters],
     [/^#\/low-attendance$/, viewLowAttendance],
     [/^#\/calendar\/([^/]+)$/, (m) => viewCalendarDay(m[1])],
     [/^#\/calendar$/, viewCalendarHome],
@@ -312,8 +413,51 @@
     return 'more';
   }
 
+  const navHistory = [];
+  let _isNavigatingBack = false;
+
+  function fallbackParentHash(hash) {
+    if (hash.startsWith('#/students/')) return '#/students';
+    if (hash.startsWith('#/subjects/')) return '#/subjects';
+    if (hash.startsWith('#/mark/')) return '#/mark';
+    if (hash.startsWith('#/calendar/')) return '#/calendar';
+    if (hash === '#/ai-scan-timetable') return '#/timetable';
+    if (hash === '#/timetable' || hash === '#/semesters' || hash === '#/monthly' ||
+        hash === '#/reports' || hash === '#/calendar' || hash === '#/low-attendance' ||
+        hash === '#/import' || hash === '#/backup' || hash === '#/settings') return '#/more';
+    return '#/dashboard';
+  }
+
+  function goBack() {
+    if (document.getElementById('active-modal-container')) {
+      closeModal();
+      return;
+    }
+    const current = location.hash || '#/dashboard';
+    if (navHistory.length > 1) {
+      navHistory.pop();
+      const prev = navHistory[navHistory.length - 1];
+      if (prev && prev !== current) {
+        _isNavigatingBack = true;
+        location.hash = prev;
+        return;
+      }
+    }
+    const parent = fallbackParentHash(current);
+    if (current !== '#/dashboard' && parent !== current) {
+      _isNavigatingBack = true;
+      location.hash = parent;
+    }
+  }
+
   async function dispatch() {
     const hash = location.hash || '#/dashboard';
+    if (_isNavigatingBack) {
+      _isNavigatingBack = false;
+    } else if (navHistory[navHistory.length - 1] !== hash) {
+      navHistory.push(hash);
+      if (navHistory.length > 30) navHistory.shift();
+    }
     await loadCache();
     setActiveNav(navKeyForHash(hash));
     for (const [re, handler] of routes) {
@@ -373,10 +517,12 @@
     const now = new Date();
     const curMonthStats = Calc.monthly(cache.attendance, now.getFullYear(), now.getMonth() + 1, cache.academicCalendar);
 
+    const activeSem = (cache.semesters || []).find((s) => s.id === cache.activeSemesterId);
     const data = {
       overallPct: overall.pct,
       currentMonthPct: curMonthStats.pct,
       currentMonthShort: curMonthStats.shortLabel,
+      activeSemesterName: activeSem ? activeSem.name : ((cache.classInfo && cache.classInfo.semester) || 'Semester 1'),
       totalStudents,
       presentToday: presentTodayStr,
       absentToday: absentTodayCount,
@@ -479,12 +625,14 @@
       return {
         period: t.period, time: t.time, code,
         subjectName: subject ? subject.name : t.subject,
+        isOverride: !!t.isOverride,
         marked: recs.length > 0,
         present: recs.filter((r) => r.status === 'P').length,
         absent: recs.filter((r) => r.status === 'A').length,
       };
     });
-    view().innerHTML = Render.markHome({ date, dayName, classes, subjects: cache.subjects, today: todayIso(), calendarEvent });
+    const hasDateOverrides = !!(cache.timetableOverrides && cache.timetableOverrides[date] && Object.keys(cache.timetableOverrides[date]).length > 0);
+    view().innerHTML = Render.markHome({ date, dayName, classes, subjects: cache.subjects, today: todayIso(), calendarEvent, hasDateOverrides });
   }
 
   async function viewMarkPeriod(date, period, code) {
@@ -637,6 +785,183 @@
     if (code && !s) { location.hash = '#/subjects'; return; }
     const allocated = s ? (cache.allocatedPeriods[s.code] || '') : '';
     view().innerHTML = Render.subjectForm({ subject: s, allocated });
+  }
+
+  async function snapshotActiveSemester() {
+    if (!cache.activeSemesterId) return;
+    const list = [...(cache.semesters || [])];
+    const idx = list.findIndex((s) => s.id === cache.activeSemesterId);
+    if (idx === -1) return;
+    const stats = getStats();
+    const overall = Calc.classOverall(stats);
+    list[idx] = {
+      ...list[idx],
+      updatedAt: new Date().toISOString(),
+      summary: {
+        subjectsCount: cache.subjects.length,
+        timetableCount: cache.timetable.length,
+        attendanceCount: cache.attendance.length,
+        overallPct: overall.pct,
+      },
+      snapshot: {
+        subjects: cache.subjects,
+        timetable: cache.timetable,
+        attendance: cache.attendance,
+        allocatedPeriods: cache.allocatedPeriods || {},
+        academicCalendar: cache.academicCalendar || {},
+        lastImport: cache.lastImport || null,
+        semesterLabel: list[idx].name,
+      },
+    };
+    await DB.setMeta('semesters', list);
+    cache.semesters = list;
+  }
+
+  async function switchToSemester(semId) {
+    if (!semId || semId === cache.activeSemesterId) return;
+    await snapshotActiveSemester();
+    const target = (cache.semesters || []).find((s) => s.id === semId);
+    if (!target) { showToast('Semester not found.', 'error'); return; }
+
+    const snap = target.snapshot || {
+      subjects: [], timetable: [], attendance: [],
+      allocatedPeriods: {}, academicCalendar: {}, lastImport: null,
+    };
+
+    await DB.clearStore('subjects');
+    await DB.clearStore('timetable');
+    await DB.clearStore('attendance');
+    if (snap.subjects && snap.subjects.length) await DB.putMany('subjects', snap.subjects);
+    if (snap.timetable && snap.timetable.length) await DB.putMany('timetable', snap.timetable);
+    if (snap.attendance && snap.attendance.length) await DB.putMany('attendance', snap.attendance);
+
+    await DB.setMeta('allocatedPeriods', snap.allocatedPeriods || {});
+    await DB.setMeta('academicCalendar', snap.academicCalendar || {});
+    await DB.setMeta('lastImport', snap.lastImport || null);
+    await DB.setMeta('activeSemesterId', target.id);
+    const nextClassInfo = { ...(cache.classInfo || {}), semester: target.name };
+    await DB.setMeta('classInfo', nextClassInfo);
+
+    await loadCache();
+    showToast(`Switched to ${target.name}.`, 'success');
+    viewSemesters();
+  }
+
+  async function createNewSemester({ name, startDate, keepSubjects = false }) {
+    await snapshotActiveSemester();
+    const newId = 'sem_' + Date.now().toString(36);
+    const effDate = Norm.date(startDate || todayIso());
+
+    const nextSubjects = keepSubjects ? [...cache.subjects] : [];
+    await DB.clearStore('subjects');
+    await DB.clearStore('timetable');
+    await DB.clearStore('attendance');
+    if (nextSubjects.length) await DB.putMany('subjects', nextSubjects);
+
+    await DB.setMeta('allocatedPeriods', {});
+    await DB.setMeta('academicCalendar', {});
+    await DB.setMeta('lastImport', null);
+    await DB.setMeta('attendanceClearedAt', new Date().toISOString());
+    await DB.setMeta('hasInitialized', true);
+
+    const nextClassInfo = { ...(cache.classInfo || {}), semester: name };
+    await DB.setMeta('classInfo', nextClassInfo);
+
+    const newSem = {
+      id: newId,
+      name,
+      startDate: effDate,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      summary: {
+        subjectsCount: nextSubjects.length,
+        timetableCount: 0,
+        attendanceCount: 0,
+        overallPct: null,
+      },
+      snapshot: null,
+    };
+    const nextSemesters = [...(cache.semesters || []), newSem];
+    await DB.setMeta('semesters', nextSemesters);
+    await DB.setMeta('activeSemesterId', newId);
+
+    timetableState.effectiveDate = effDate;
+    await loadCache();
+    showToast(`Started ${name} with fresh attendance & timetable!`, 'success');
+    viewSemesters();
+  }
+
+  async function viewSemesters() {
+    const active = (cache.semesters || []).find((s) => s.id === cache.activeSemesterId);
+    const stats = getStats();
+    const overall = Calc.classOverall(stats);
+    const semesters = (cache.semesters || []).map((s) => {
+      if (s.id === cache.activeSemesterId) {
+        return {
+          ...s,
+          isActive: true,
+          summary: {
+            subjectsCount: cache.subjects.length,
+            timetableCount: getActiveWeeklyTimetable(null, todayIso()).filter((e) => !e.removed).length,
+            attendanceCount: cache.attendance.length,
+            overallPct: overall.pct,
+          },
+        };
+      }
+      return { ...s, isActive: false };
+    });
+    view().innerHTML = Render.semestersList({
+      semesters,
+      activeSemester: active,
+      threshold: cache.threshold,
+    });
+  }
+
+  async function viewAITimetableScan() {
+    if (!ttScanState.effectiveDate) ttScanState.effectiveDate = timetableState.effectiveDate || todayIso();
+    view().innerHTML = Render.aiTimetableScan(ttScanState);
+  }
+
+  async function viewTimetable() {
+    const todayDay = Render.dayNameOf(todayIso());
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const day = timetableState.day && days.includes(timetableState.day)
+      ? timetableState.day
+      : (days.includes(todayDay) ? todayDay : 'Monday');
+    timetableState.day = day;
+    const effectiveDate = timetableState.effectiveDate || todayIso();
+    timetableState.effectiveDate = effectiveDate;
+
+    const entries = getActiveWeeklyTimetable(day, effectiveDate).filter((e) => !e.removed);
+    const byPeriod = new Map(entries.map((e) => [e.period, e]));
+    const slots = Array.from({ length: 8 }, (_, i) => {
+      const p = i + 1;
+      return { period: p, defaultTime: DEFAULT_PERIOD_TIMES[p], entry: byPeriod.get(p) || null };
+    });
+    view().innerHTML = Render.timetableManager({
+      day,
+      effectiveDate,
+      revisions: getTimetableRevisions(),
+      slots,
+    });
+  }
+
+  function openTimetableSlotModal({ day = '', effectiveDate = '', period = 1, current = null, periodFixed = true, returnTo = 'timetable' }) {
+    closeModal();
+    const html = Render.timetableSlotModal({
+      day,
+      effectiveDate: effectiveDate || timetableState.effectiveDate || todayIso(),
+      period,
+      periodFixed,
+      current,
+      returnTo,
+      defaultTime: DEFAULT_PERIOD_TIMES[period] || '',
+      subjectOptions: getTimetableSubjectOptions(),
+    });
+    const div = document.createElement('div');
+    div.id = 'active-modal-container';
+    div.innerHTML = html;
+    document.body.appendChild(div);
   }
 
   async function viewSubjectDetail(code, filter = 'all') {
@@ -857,7 +1182,7 @@
     if (!btn) return;
     const action = btn.dataset.action;
 
-    if (action === 'back') { history.back(); return; }
+    if (action === 'back') { goBack(); return; }
 
     // Generic confirm/prompt modal wiring (used by openConfirmModal/openPromptModal)
     if (action === 'confirm-modal-yes') { if (window.__resolveActiveModal) window.__resolveActiveModal(true); return; }
@@ -1174,6 +1499,243 @@
       await loadCache();
       showToast('Attendance saved.', 'success');
       location.hash = '#/mark';
+      return;
+    }
+
+    if (action === 'open-new-semester-modal') {
+      closeModal();
+      const nextNum = (cache.semesters ? cache.semesters.length : 1) + 1;
+      const html = Render.newSemesterModal({
+        suggestedName: `Semester ${nextNum}`,
+        today: todayIso(),
+      });
+      const div = document.createElement('div');
+      div.id = 'active-modal-container';
+      div.innerHTML = html;
+      document.body.appendChild(div);
+      return;
+    }
+    if (action === 'create-semester') {
+      const name = (document.getElementById('new-sem-name')?.value || '').trim();
+      const startDate = (document.getElementById('new-sem-date')?.value || '').trim() || todayIso();
+      const keepSubjects = !!document.getElementById('new-sem-keep-subjects')?.checked;
+      if (!name) { showToast('Semester name is required.', 'error'); return; }
+      closeModal();
+      await createNewSemester({ name, startDate, keepSubjects });
+      return;
+    }
+    if (action === 'switch-semester') {
+      const semId = btn.dataset.id;
+      await switchToSemester(semId);
+      return;
+    }
+    if (action === 'delete-semester') {
+      const semId = btn.dataset.id;
+      if (semId === cache.activeSemesterId) {
+        showToast('Cannot delete the currently active semester.', 'error');
+        return;
+      }
+      const target = (cache.semesters || []).find((s) => s.id === semId);
+      const ok = await openConfirmModal({
+        title: `Delete ${target ? target.name : 'Semester'}?`,
+        message: 'Permanently delete this archived semester and its attendance/timetable records?',
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!ok) return;
+      const nextList = (cache.semesters || []).filter((s) => s.id !== semId);
+      await DB.setMeta('semesters', nextList);
+      await loadCache();
+      showToast('Archived semester deleted.', 'success');
+      viewSemesters();
+      return;
+    }
+
+    if (action === 'trigger-tt-scan-file') {
+      const inp = document.getElementById('tt-scan-file');
+      if (inp) inp.click();
+      return;
+    }
+    if (action === 'run-ai-tt-scan') {
+      const textEl = document.getElementById('tt-scan-text');
+      const dateEl = document.getElementById('tt-scan-effective-date');
+      const keyEl = document.getElementById('tt-scan-gemini-key');
+      ttScanState.text = textEl ? textEl.value : ttScanState.text;
+      ttScanState.effectiveDate = (dateEl && dateEl.value) ? dateEl.value : todayIso();
+      let apiKey = keyEl ? keyEl.value.trim() : '';
+      if (!apiKey && typeof localStorage !== 'undefined') apiKey = localStorage.getItem('gemini_api_key') || '';
+      if (!apiKey) {
+        apiKey = await openPromptModal({
+          title: 'Google Gemini API Key',
+          label: 'Enter your Gemini API key (free at aistudio.google.com):',
+          placeholder: 'AIzaSy...',
+          numeric: false,
+        });
+        if (apiKey && keyEl) keyEl.value = apiKey;
+      }
+      if (!apiKey) { showToast('Gemini API key is required for AI scan.', 'error'); return; }
+      if (typeof localStorage !== 'undefined') localStorage.setItem('gemini_api_key', apiKey);
+      if (!ttScanState.imageBase64 && (!ttScanState.text || !ttScanState.text.trim())) {
+        showToast('Upload a timetable image or paste timetable text first.', 'error');
+        return;
+      }
+      showToast('Scanning timetable with Gemini AI...', 'info', 4000);
+      try {
+        const res = await Importer.scanTimetableWithAI({
+          apiKey,
+          imageBase64: ttScanState.imageBase64,
+          mimeType: ttScanState.mimeType,
+          text: ttScanState.text,
+          existingSubjects: cache.subjects,
+        });
+        res.subjects = res.subjects.map((s) => ({
+          ...s,
+          selected: true,
+          exists: cache.subjects.some((ex) => Norm.isSameSubject(ex.code, s.code, cache.subjects, [])),
+        }));
+        ttScanState.result = res;
+        viewAITimetableScan();
+        showToast(`Detected ${res.subjects.length} subjects & ${res.timetable.length} timetable slots!`, 'success');
+      } catch (err) {
+        showToast('AI scan error: ' + err.message, 'error');
+      }
+      return;
+    }
+    if (action === 'run-offline-tt-parse') {
+      const textEl = document.getElementById('tt-scan-text');
+      const dateEl = document.getElementById('tt-scan-effective-date');
+      ttScanState.text = textEl ? textEl.value : ttScanState.text;
+      ttScanState.effectiveDate = (dateEl && dateEl.value) ? dateEl.value : todayIso();
+      if (!ttScanState.text || !ttScanState.text.trim()) {
+        showToast('Paste timetable text first (e.g. Mon: P1 AMED, P2 QCD).', 'error');
+        return;
+      }
+      const res = Importer.parseTimetableTextOffline(ttScanState.text, cache.subjects);
+      res.subjects = res.subjects.map((s) => ({
+        ...s,
+        selected: true,
+        exists: cache.subjects.some((ex) => Norm.isSameSubject(ex.code, s.code, cache.subjects, [])),
+      }));
+      ttScanState.result = res;
+      viewAITimetableScan();
+      showToast(`Parsed ${res.subjects.length} subjects & ${res.timetable.length} timetable slots.`, 'success');
+      return;
+    }
+    if (action === 'commit-ai-tt-scan') {
+      const res = ttScanState.result;
+      if (!res) return;
+      const effDate = Norm.date((document.getElementById('tt-scan-effective-date')?.value) || ttScanState.effectiveDate || todayIso());
+      const selectedSubjects = res.subjects.filter((s) => s.selected !== false);
+      let addedSubjects = 0;
+      for (const s of selectedSubjects) {
+        if (!cache.subjects.some((ex) => Norm.isSameSubject(ex.code, s.code, cache.subjects, []))) {
+          await DB.put('subjects', { code: s.code, name: s.name });
+          addedSubjects++;
+        }
+      }
+      if (res.timetable && res.timetable.length > 0) {
+        const revEntries = await ensureTimetableRevision(effDate);
+        for (const slot of res.timetable) {
+          const existing = revEntries.find((e) => e.day && e.day.toLowerCase() === slot.day.toLowerCase() && e.period === slot.period);
+          const entry = existing
+            ? { ...existing, code: slot.code, subject: slot.subject, time: slot.time || DEFAULT_PERIOD_TIMES[slot.period] || '', removed: false }
+            : { day: slot.day, period: slot.period, time: slot.time || DEFAULT_PERIOD_TIMES[slot.period] || '', code: slot.code, subject: slot.subject, version: 'rev_' + effDate, effectiveFrom: effDate, effectiveUntil: null };
+          await DB.put('timetable', entry);
+        }
+      }
+      timetableState.effectiveDate = effDate;
+      ttScanState = { imageBase64: '', mimeType: '', imageName: '', imagePreviewUrl: '', text: '', effectiveDate: effDate, result: null };
+      await loadCache();
+      if (window.SyncEngine && cache.syncConfig?.enabled) SyncEngine.autoSync();
+      showToast(`Saved ${addedSubjects} new subject(s) & ${res.timetable.length} timetable slot(s)!`, 'success');
+      location.hash = '#/timetable';
+      return;
+    }
+
+    if (action === 'select-timetable-day') {
+      timetableState.day = btn.dataset.day || 'Monday';
+      viewTimetable();
+      return;
+    }
+    if (action === 'select-timetable-revision') {
+      timetableState.effectiveDate = btn.dataset.date || todayIso();
+      viewTimetable();
+      return;
+    }
+    if (action === 'edit-timetable-slot') {
+      const day = btn.dataset.day || timetableState.day || 'Monday';
+      const effDate = timetableState.effectiveDate || todayIso();
+      const period = parseInt(btn.dataset.period, 10);
+      const existing = getActiveWeeklyTimetable(day, effDate).find((e) => e.period === period && !e.removed) || null;
+      openTimetableSlotModal({ day, effectiveDate: effDate, period, current: existing, periodFixed: true, returnTo: 'timetable' });
+      return;
+    }
+    if (action === 'swap-date-period') {
+      const date = Norm.date(btn.dataset.date || markHomeState.date);
+      const day = Render.dayNameOf(date);
+      const period = parseInt(btn.dataset.period, 10);
+      const current = getTimetableForDate(date).find((t) => t.period === period) || null;
+      openTimetableSlotModal({ day, effectiveDate: date, period, current, periodFixed: true, returnTo: 'mark' });
+      return;
+    }
+    if (action === 'add-date-period') {
+      const date = Norm.date(btn.dataset.date || markHomeState.date);
+      const day = Render.dayNameOf(date);
+      const existing = getTimetableForDate(date);
+      const used = new Set(existing.map((e) => e.period));
+      let freeP = 1;
+      for (let i = 1; i <= 8; i++) { if (!used.has(i)) { freeP = i; break; } }
+      openTimetableSlotModal({ day, effectiveDate: date, period: freeP, current: null, periodFixed: false, returnTo: 'mark' });
+      return;
+    }
+    if (action === 'save-timetable-slot') {
+      const effDate = Norm.date(btn.dataset.date || timetableState.effectiveDate || todayIso());
+      const day = btn.dataset.day || Render.dayNameOf(effDate);
+      const returnTo = btn.dataset.return || 'timetable';
+      const codeEl = document.getElementById('tt-slot-subject');
+      const periodEl = document.getElementById('tt-slot-period');
+      const timeEl = document.getElementById('tt-slot-time');
+      const code = codeEl ? codeEl.value.trim() : '';
+      const period = periodEl ? parseInt(periodEl.value, 10) : 1;
+      const time = (timeEl ? timeEl.value.trim() : '') || DEFAULT_PERIOD_TIMES[period] || '';
+      if (!code) { showToast('Please select a subject or activity.', 'error'); return; }
+
+      const opt = getTimetableSubjectOptions().find((o) => o.code === code) || subjectByCode(code) || { code, name: code };
+      if (!cache.subjects.some((s) => Norm.isSameSubject(s.code, opt.code, cache.subjects, []))) {
+        await DB.put('subjects', { code: opt.code, name: opt.name });
+      }
+
+      const revEntries = await ensureTimetableRevision(effDate);
+      const existing = revEntries.find((e) => e.day && e.day.toLowerCase() === day.toLowerCase() && e.period === period);
+      const entry = existing
+        ? { ...existing, code: opt.code, subject: opt.name, time, removed: false }
+        : { day, period, time, code: opt.code, subject: opt.name, version: 'rev_' + effDate, effectiveFrom: effDate, effectiveUntil: null };
+      await DB.put('timetable', entry);
+      await loadCache();
+      closeModal();
+      if (window.SyncEngine && cache.syncConfig?.enabled) SyncEngine.autoSync();
+      showToast(`Saved ${day} P${period} (${opt.code}) from ${Render.fmtDateShort(effDate)} onwards.`, 'success');
+      if (returnTo === 'mark') viewMarkHome();
+      else viewTimetable();
+      return;
+    }
+    if (action === 'clear-timetable-slot') {
+      const effDate = Norm.date(btn.dataset.date || timetableState.effectiveDate || todayIso());
+      const day = btn.dataset.day || Render.dayNameOf(effDate);
+      const returnTo = btn.dataset.return || 'timetable';
+      const period = parseInt(btn.dataset.period, 10);
+
+      const revEntries = await ensureTimetableRevision(effDate);
+      const existing = revEntries.find((e) => e.day && e.day.toLowerCase() === day.toLowerCase() && e.period === period);
+      if (existing && existing.id !== undefined) {
+        await DB.put('timetable', { ...existing, removed: true });
+      }
+      await loadCache();
+      closeModal();
+      if (window.SyncEngine && cache.syncConfig?.enabled) SyncEngine.autoSync();
+      showToast(`Removed ${day} P${period} from ${Render.fmtDateShort(effDate)} onwards.`, 'success');
+      if (returnTo === 'mark') viewMarkHome();
+      else viewTimetable();
       return;
     }
 
@@ -1923,6 +2485,34 @@ This cannot be undone.`,
       viewMarkHome();
       return;
     }
+    if (e.target.id === 'tt-effective-date') {
+      timetableState.effectiveDate = e.target.value || todayIso();
+      viewTimetable();
+      return;
+    }
+    if (e.target.id === 'tt-scan-file') {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        const commaIdx = dataUrl.indexOf(',');
+        ttScanState.imageBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+        ttScanState.mimeType = file.type || 'image/jpeg';
+        ttScanState.imageName = file.name;
+        ttScanState.imagePreviewUrl = dataUrl;
+        viewAITimetableScan();
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+    if (e.target.classList && e.target.classList.contains('tt-scan-subj-chk')) {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (ttScanState.result && ttScanState.result.subjects[idx]) {
+        ttScanState.result.subjects[idx].selected = e.target.checked;
+      }
+      return;
+    }
     if (e.target.id === 'cal-date') { calendarState.date = e.target.value; return; }
     if (e.target.id === 'import-file') {
       const file = e.target.files[0];
@@ -2218,5 +2808,22 @@ This cannot be undone.`,
   window.addEventListener('DOMContentLoaded', () => {
     if (!location.hash) location.hash = '#/dashboard';
     dispatch();
+    try {
+      const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (capApp && typeof capApp.addListener === 'function') {
+        capApp.addListener('backButton', () => {
+          if (document.getElementById('active-modal-container')) {
+            closeModal();
+            return;
+          }
+          const current = location.hash || '#/dashboard';
+          if (navHistory.length > 1 || current !== '#/dashboard') {
+            goBack();
+          } else if (typeof capApp.exitApp === 'function') {
+            capApp.exitApp();
+          }
+        });
+      }
+    } catch (e) {}
   });
 })();

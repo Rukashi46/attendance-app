@@ -1169,6 +1169,139 @@ Respond ONLY with a JSON array in this exact schema, no markdown wrapping, no ex
     return records;
   }
 
+  async function scanTimetableWithAI({ apiKey, imageBase64 = '', mimeType = 'image/jpeg', text = '', existingSubjects = [] }) {
+    if (!apiKey) throw new Error('Gemini API key is required');
+    if (!imageBase64 && (!text || !text.trim())) {
+      throw new Error('Please upload a timetable image or paste timetable text');
+    }
+
+    const existingList = (existingSubjects || []).map(s => `${s.code}: ${s.name}`).join('\n');
+    const prompt = `You are an expert college timetable parser.
+Extract ALL subjects and ALL weekly timetable slots from the provided timetable image and/or text.
+
+Existing subjects in the app (reuse these codes/names if they match):
+${existingList || '(none yet)'}
+
+${text && text.trim() ? `Additional user text:\n"""\n${text.trim()}\n"""\n` : ''}
+Instructions:
+1. Identify every unique subject/activity (including Seminar as SEMINAR, Library as LIBRARY, Placement Training as PLACEMENT, Labs, Electives, etc.).
+2. For each subject, provide a short uppercase "code" (2 to 10 chars, e.g., "AMED", "QCD", "SEMINAR", "LIBRARY") and full "name".
+3. For each class slot in the timetable, provide:
+   - "day": one of "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+   - "period": integer 1 to 8
+   - "time": string like "09.00-09.50" (use "" if not visible)
+   - "code": matching uppercase subject code from the subjects array
+   - "subject": full subject name
+4. Respond ONLY with valid JSON in this exact schema (no markdown fences, no commentary):
+{
+  "subjects": [
+    { "code": "AMED", "name": "Applied Mathematics for Engineering Design" }
+  ],
+  "timetable": [
+    { "day": "Monday", "period": 1, "time": "09.00-09.50", "code": "AMED", "subject": "Applied Mathematics for Engineering Design" }
+  ]
+}`;
+
+    const parts = [{ text: prompt }];
+    if (imageBase64) {
+      parts.push({ inlineData: { mimeType: mimeType || 'image/jpeg', data: imageBase64 } });
+    }
+
+    const models = ['gemini-2.0-flash', 'gemini-1.5-flash'];
+    let lastErr = null;
+    for (const model of models) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts }],
+          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.text();
+        lastErr = new Error(`Gemini API error (${res.status}): ${errBody}`);
+        if (res.status === 404) continue;
+        throw lastErr;
+      }
+      const data = await res.json();
+      const replyText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!replyText) throw new Error('Gemini returned an empty response');
+      const cleaned = replyText.replace(/```json|```/gi, '').trim();
+      const parsed = JSON.parse(cleaned);
+      const validDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const subjects = Array.isArray(parsed.subjects) ? parsed.subjects
+        .filter(s => s && s.code)
+        .map(s => ({ code: String(s.code).trim().toUpperCase(), name: String(s.name || s.code).trim() })) : [];
+      const subjMap = new Map(subjects.map(s => [s.code, s.name]));
+      const timetable = Array.isArray(parsed.timetable) ? parsed.timetable
+        .filter(t => t && validDays.includes(t.day) && Number(t.period) >= 1 && Number(t.period) <= 8 && t.code)
+        .map(t => {
+          const code = String(t.code).trim().toUpperCase();
+          const name = String(t.subject || subjMap.get(code) || code).trim();
+          if (!subjMap.has(code)) {
+            subjMap.set(code, name);
+            subjects.push({ code, name });
+          }
+          return {
+            day: t.day,
+            period: parseInt(t.period, 10),
+            time: String(t.time || '').trim(),
+            code,
+            subject: name,
+          };
+        }) : [];
+      return { subjects, timetable };
+    }
+    throw lastErr || new Error('Gemini scan failed');
+  }
+
+  function parseTimetableTextOffline(text, existingSubjects = []) {
+    const dayAliases = {
+      mon: 'Monday', monday: 'Monday',
+      tue: 'Tuesday', tues: 'Tuesday', tuesday: 'Tuesday',
+      wed: 'Wednesday', wednesday: 'Wednesday',
+      thu: 'Thursday', thur: 'Thursday', thurs: 'Thursday', thursday: 'Thursday',
+      fri: 'Friday', friday: 'Friday',
+      sat: 'Saturday', saturday: 'Saturday',
+    };
+    const defaultTimes = {
+      1: '09.00-09.50', 2: '09.50-10.40', 3: '10.50-11.40', 4: '11.40-12.30',
+      5: '01.30-02.20', 6: '02.20-03.10', 7: '03.10-04.00', 8: '04.00-04.40',
+    };
+    const existingMap = new Map((existingSubjects || []).map(s => [String(s.code).toUpperCase(), s.name]));
+    const subjMap = new Map();
+    const timetable = [];
+    const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+
+    for (const line of lines) {
+      const m = line.match(/^([a-zA-Z]+)\s*[:|\-–]\s*(.+)$/);
+      if (!m) continue;
+      const day = dayAliases[m[1].toLowerCase()];
+      if (!day) continue;
+      const tokens = m[2].split(/[,;|]+/).map(t => t.trim()).filter(Boolean);
+      let nextP = 1;
+      for (const tok of tokens) {
+        let period = nextP;
+        let label = tok;
+        const pm = tok.match(/^P?(\d)\s*[:\-–\s]\s*(.+)$/i);
+        if (pm) {
+          period = parseInt(pm[1], 10);
+          label = pm[2].trim();
+        }
+        if (period < 1 || period > 8 || !label) continue;
+        nextP = period + 1;
+        const code = label.toUpperCase().replace(/[^A-Z0-9&]/g, '').slice(0, 10) || label.toUpperCase();
+        const name = existingMap.get(code) || label;
+        if (!subjMap.has(code)) subjMap.set(code, name);
+        timetable.push({ day, period, time: defaultTimes[period] || '', code, subject: name });
+      }
+    }
+    const subjects = [...subjMap.entries()].map(([code, name]) => ({ code, name }));
+    return { subjects, timetable };
+  }
+
   return {
     analyze,
     buildImportPlan,
@@ -1183,6 +1316,8 @@ Respond ONLY with a JSON array in this exact schema, no markdown wrapping, no ex
     parseAIAttendanceText,
     callGeminiAI,
     convertAIToAttendanceRecords,
+    scanTimetableWithAI,
+    parseTimetableTextOffline,
   };
 })();
 

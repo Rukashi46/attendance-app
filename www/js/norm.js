@@ -656,26 +656,34 @@ const Norm = (() => {
       dayName = DAYS_OF_WEEK[dt.getDay()];
     }
 
+    const getEffFrom = (e) => e.effectiveFrom || (e.version === 'old' ? '2026-07-01' : '2026-07-10');
+
+    // Collect distinct revision dates (effectiveFrom) across all entries
     const hasVersions = allTimetableEntries.some(e => e.version || e.effectiveFrom || e.effectiveUntil);
     let candidateEntries = allTimetableEntries;
 
-    if (hasVersions) {
-      if (dateStr && dateStr < '2026-07-10') {
-        const oldOnly = allTimetableEntries.filter(e => e.version === 'old' || (e.effectiveUntil && e.effectiveUntil <= '2026-07-09'));
-        if (oldOnly.length > 0) candidateEntries = oldOnly;
-      } else {
-        const newOnly = allTimetableEntries.filter(e => e.version === 'new' || (!e.effectiveUntil && (e.effectiveFrom == null || e.effectiveFrom >= '2026-07-10')));
-        if (newOnly.length > 0) candidateEntries = newOnly;
+    if (hasVersions && dateStr) {
+      const effDates = [...new Set(allTimetableEntries.map(getEffFrom))].sort();
+      // Pick the latest revision effective on or before dateStr (fallback to earliest if dateStr precedes all)
+      let activeEff = effDates[0];
+      for (const eff of effDates) {
+        if (eff <= dateStr) activeEff = eff;
       }
+      candidateEntries = allTimetableEntries.filter(e => getEffFrom(e) === activeEff);
+    } else if (hasVersions) {
+      const effDates = [...new Set(allTimetableEntries.map(getEffFrom))].sort();
+      const latestEff = effDates[effDates.length - 1];
+      candidateEntries = allTimetableEntries.filter(e => getEffFrom(e) === latestEff);
     }
 
     if (dayName) {
       candidateEntries = candidateEntries.filter(e => e.day && e.day.toLowerCase() === dayName.toLowerCase());
     }
 
-    // Deduplicate by period
+    // Deduplicate by period (skipping explicitly removed slots)
     const byPeriod = new Map();
     for (const e of candidateEntries) {
+      if (e.removed) continue;
       if (!byPeriod.has(e.period)) {
         byPeriod.set(e.period, e);
       }

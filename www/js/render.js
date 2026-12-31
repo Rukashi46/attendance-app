@@ -14,6 +14,11 @@ const Render = (() => {
     const parts = esc(name).trim().split(/\s+/);
     return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase();
   }
+  function avatarLabel(rollNo, name) {
+    const r = String(rollNo ?? '').trim();
+    if (!r) return initials(name || 'Student');
+    return esc(r.length <= 4 ? r : r.slice(-2));
+  }
   function fmtDate(iso) {
     if (!iso) return '';
     const d = new Date(iso + 'T00:00:00');
@@ -147,7 +152,7 @@ const Render = (() => {
     const morningCount = d.todayClasses.filter(c => c.period <= 4).length;
     const afternoonCount = d.todayClasses.filter(c => c.period > 4).length;
     return `
-    ${topbar('CR Attendance', { logo: true })}
+    ${topbar('CR Attendance', { logo: true, right: `<a href="#/semesters" class="icon-btn" style="text-decoration:none;font-size:12px">${esc(d.activeSemesterName || 'Semester 1')} &#9662;</a>` })}
     <div class="content">
       <div class="card glow">
         <div class="row between" style="align-items:center">
@@ -172,7 +177,10 @@ const Render = (() => {
         <div class="kpi-tile"><div class="stat-num" style="color:var(--absent);font-size:24px">${d.absentToday}</div><div class="stat-label">Absent today</div></div>
       </div>
 
-      <div class="section-title">Today &middot; ${esc(d.todayDayName)}</div>
+      <div class="section-title">
+        <span>Today &middot; ${esc(d.todayDayName)}</span>
+        <a href="#/timetable" style="text-decoration:none;color:var(--accent);font-size:11.5px;text-transform:none;letter-spacing:0">Edit Timetable &rarr;</a>
+      </div>
       ${(() => {
         const ev = d.todayEvent;
         const isNoClass = ev && typeof Norm !== 'undefined' && Norm.isNoClassDay(ev.type);
@@ -265,7 +273,7 @@ const Render = (() => {
         ${d.students.length === 0 ? `<div class="empty">No students found.</div>` :
         d.students.map(s => `
         <a href="#/students/${s.id}" class="list-item" style="text-decoration:none;color:inherit">
-          <div class="avatar" style="font-weight:700">${esc(s.rollNo || initials(s.name))}</div>
+          <div class="avatar" style="font-weight:700">${avatarLabel(s.rollNo, s.name)}</div>
           <div style="flex:1">
             <div class="name">${esc(s.name)}</div>
             <div class="sub">Roll #${esc(s.rollNo||'—')}${s.regNo ? ' · ' + esc(s.regNo) : ''}</div>
@@ -636,20 +644,29 @@ const Render = (() => {
         </div>
       </div>
 
-      <div class="section-title">${esc(d.dayName)}'s Classes &middot; Edit by Subject</div>
+      <div class="section-title">
+        <span>${esc(d.dayName)}'s Classes &middot; Edit by Subject</span>
+        <a href="#/timetable" style="text-decoration:none;color:var(--accent);font-size:11.5px;text-transform:none;letter-spacing:0">Weekly Timetable &rarr;</a>
+      </div>
       <div class="card">
         ${d.classes.length === 0 ? `<div class="empty">No classes scheduled this day. You can still mark a subject/period manually.</div>` :
           d.classes.map(c => `
           <div class="list-item">
             <div class="avatar">P${c.period}</div>
-            <div style="flex:1">
+            <div style="flex:1;min-width:0">
               <div class="name">${esc(c.subjectName)}</div>
               <div class="sub">${esc(c.time||'')}${c.marked ? ` · <span style="color:var(--present)">${c.present}P</span> / <span style="color:var(--absent)">${c.absent}A</span>` : ' · Not marked'}</div>
             </div>
-            <button class="btn sm ${c.marked ? '' : 'primary'}" data-action="go-mark-period" data-date="${d.date}" data-period="${c.period}" data-code="${esc(c.code)}">
-              ${c.marked ? 'Edit' : 'Mark'}
-            </button>
+            <div class="row" style="gap:6px;flex-shrink:0">
+              <button class="btn sm" data-action="swap-date-period" data-date="${d.date}" data-period="${c.period}" data-code="${esc(c.code)}" title="Change timetable permanently from this date onwards">Change</button>
+              <button class="btn sm ${c.marked ? '' : 'primary'}" data-action="go-mark-period" data-date="${d.date}" data-period="${c.period}" data-code="${esc(c.code)}">
+                ${c.marked ? 'Edit' : 'Mark'}
+              </button>
+            </div>
           </div>`).join('')}
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--card-border)">
+          <button class="btn sm block" data-action="add-date-period" data-date="${d.date}">+ Change / Add Period from ${esc(fmtDateShort(d.date))}</button>
+        </div>
       </div>
 
       <div class="section-title">Or pick manually</div>
@@ -698,7 +715,7 @@ const Render = (() => {
         ${d.rows.map(r => `
         <div class="mark-row">
           <div class="row" style="align-items:center;gap:10px">
-            <div class="avatar" style="width:32px;height:32px;font-size:12px;font-weight:700;background:var(--card-sub);color:var(--accent)">${r.rollNo ? esc(r.rollNo) : initials(r.name)}</div>
+            <div class="avatar" style="width:32px;height:32px;font-size:12px;font-weight:700;background:var(--card-sub);color:var(--accent)">${avatarLabel(r.rollNo, r.name)}</div>
             <div>
               <span class="name" style="font-size:14px;font-weight:600">${esc(r.name)}</span>
               ${r.rollNo ? `<div class="sub" style="font-size:11px;color:var(--text-dim)">Roll #${esc(r.rollNo)}</div>` : ''}
@@ -745,7 +762,7 @@ const Render = (() => {
         ${d.rows.map(r => `
         <div class="mark-row">
           <div class="row" style="align-items:center;gap:10px">
-            <div class="avatar" style="width:32px;height:32px;font-size:12px;font-weight:700;background:var(--card-sub);color:var(--accent)">${r.rollNo ? esc(r.rollNo) : initials(r.name)}</div>
+            <div class="avatar" style="width:32px;height:32px;font-size:12px;font-weight:700;background:var(--card-sub);color:var(--accent)">${avatarLabel(r.rollNo, r.name)}</div>
             <div>
               <span class="name" style="font-size:14px;font-weight:600">${esc(r.name)}</span>
               ${r.rollNo ? `<div class="sub" style="font-size:11px;color:var(--text-dim)">Roll #${esc(r.rollNo)}</div>` : ''}
@@ -771,7 +788,7 @@ const Render = (() => {
     const totalCount = d.totalCount !== undefined ? d.totalCount : d.subjects.length;
 
     return `
-    ${topbar('Subjects', { right: `<button class="icon-btn primary" data-action="add-subject">${uiIcon('plus')} Add Subject</button>` })}
+    ${topbar('Subjects', { right: `<div class="row" style="gap:6px"><a href="#/ai-scan-timetable" class="icon-btn" style="text-decoration:none">✨ AI Scan</a><button class="icon-btn primary" data-action="add-subject">${uiIcon('plus')} Add</button></div>` })}
     <div class="content">
       <div class="card glow" style="padding:14px 16px">
         <div class="row between">
@@ -878,7 +895,10 @@ const Render = (() => {
             ${d.allocatedPeriods ? `Edit (${d.allocatedPeriods})` : 'Set Semester Planned Periods'}
           </button>
         </div>
-        <button class="btn primary block" style="margin-top:12px" data-action="export-subject-card" data-code="${esc(d.code)}">Export Subject Stats as Image</button>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn primary block" data-action="export-subject-card" data-code="${esc(d.code)}">Export Stats Image</button>
+          <a href="#/timetable" class="btn block">Timetable</a>
+        </div>
       </div>
 
       <details class="collapse-card" open style="margin-top:14px">
@@ -925,7 +945,7 @@ const Render = (() => {
         ${displayedStudents.length === 0 ? `<div class="empty small">No students in this view.</div>` :
           displayedStudents.map(s => `
           <a href="#/students/${s.studentId}" class="list-item" style="text-decoration:none;color:inherit">
-            <div class="avatar" style="font-weight:700">${esc(s.rollNo || initials(s.name))}</div>
+            <div class="avatar" style="font-weight:700">${avatarLabel(s.rollNo, s.name)}</div>
             <div style="flex:1">
               <div class="name">${esc(s.name)}</div>
               <div class="sub">${s.rollNo ? `Roll #${esc(s.rollNo)} &middot; ` : ''}Attended: <b>${s.present}</b>/${s.total} &middot; <span style="color:${s.absent > 0 ? 'var(--absent)' : 'inherit'}">${s.absent} absent</span></div>
@@ -1350,7 +1370,7 @@ const Render = (() => {
               const st = d.studentMap?.[s.studentId] || {};
               return `
               <a href="#/students/${s.studentId}" class="list-item" style="text-decoration:none;color:inherit">
-                <div class="avatar" style="font-weight:700">${esc(st.rollNo || initials(st.name || 'Student'))}</div>
+                <div class="avatar" style="font-weight:700">${avatarLabel(st.rollNo, st.name || 'Student')}</div>
                 <div style="flex:1">
                   <div class="name">${esc(st.name || s.studentId)}</div>
                   <div class="sub">
@@ -1434,6 +1454,266 @@ const Render = (() => {
     </div>`;
   }
 
+  // ---------------- Semesters Manager ----------------
+  function semestersList(d) {
+    const list = d.semesters || [];
+    const active = list.find(s => s.isActive) || list[0];
+    return `
+    ${topbar('Semesters', { back: true, right: `<button class="icon-btn primary" data-action="open-new-semester-modal">${uiIcon('plus')} New Semester</button>` })}
+    <div class="content">
+      <div class="card glow" style="padding:14px 16px">
+        <div class="row between" style="align-items:flex-start">
+          <div>
+            <div class="stat-label">Active Semester</div>
+            <div class="stat-num" style="font-size:22px;margin-top:2px">${esc(active ? active.name : 'Semester 1')}</div>
+            <div class="sub" style="margin-top:4px">Each semester keeps its own subjects, timetable &amp; attendance.</div>
+          </div>
+          <span class="badge present">Active</span>
+        </div>
+        ${active && active.summary ? `
+        <div class="grid-3" style="margin-top:14px">
+          <div class="kpi-tile"><div class="stat-num" style="font-size:19px">${active.summary.subjectsCount || 0}</div><div class="stat-label">Subjects</div></div>
+          <div class="kpi-tile"><div class="stat-num" style="font-size:19px">${active.summary.timetableCount || 0}</div><div class="stat-label">TT Slots</div></div>
+          <div class="kpi-tile"><div class="stat-num" style="font-size:19px;color:${active.summary.overallPct==null?'var(--text-dim)':pctColor(active.summary.overallPct, d.threshold)}">${pctStr(active.summary.overallPct)}</div><div class="stat-label">Overall %</div></div>
+        </div>` : ''}
+        <div class="btn-row" style="margin-top:12px">
+          <a href="#/subjects" class="btn sm block">Manage Subjects</a>
+          <a href="#/timetable" class="btn sm block">Timetable</a>
+          <a href="#/ai-scan-timetable" class="btn sm primary block">✨ AI Scan</a>
+        </div>
+      </div>
+
+      <div class="section-title">All Semesters (${list.length})</div>
+      ${list.map(s => `
+      <div class="card" style="padding:14px 16px;${s.isActive ? 'border-color:rgba(139,92,246,0.45)' : ''}">
+        <div class="row between" style="align-items:flex-start">
+          <div style="min-width:0;flex:1">
+            <div class="row" style="gap:8px;margin-bottom:4px">
+              <div class="name" style="font-size:16px">${esc(s.name)}</div>
+              ${s.isActive ? `<span class="badge present">Active</span>` : `<span class="badge muted">Archived</span>`}
+            </div>
+            <div class="sub">
+              ${s.startDate ? `From ${esc(fmtDate(s.startDate))} &middot; ` : ''}
+              ${s.summary ? `${s.summary.subjectsCount || 0} subjects &middot; ${(s.summary.attendanceCount || 0).toLocaleString()} records` : ''}
+              ${s.summary && s.summary.overallPct != null ? ` &middot; <b style="color:${pctColor(s.summary.overallPct, d.threshold)}">${pctStr(s.summary.overallPct)}</b>` : ''}
+            </div>
+          </div>
+          ${!s.isActive ? `
+          <div class="row" style="gap:6px;flex-shrink:0">
+            <button class="btn sm primary" data-action="switch-semester" data-id="${esc(s.id)}">Switch</button>
+            <button class="btn sm danger" data-action="delete-semester" data-id="${esc(s.id)}" title="Delete archived semester">✕</button>
+          </div>` : ''}
+        </div>
+      </div>`).join('')}
+
+      <button class="btn primary block" style="margin-top:8px" data-action="open-new-semester-modal">
+        ${uiIcon('plus')} Start New Semester (Fresh Timetable &amp; Attendance)
+      </button>
+    </div>`;
+  }
+
+  function newSemesterModal(d) {
+    return `
+    <div class="modal-backdrop" id="app-modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Start New Semester</h3>
+          <button class="icon-btn" data-action="close-modal" style="border:none;background:transparent;font-size:18px">✕</button>
+        </div>
+        <div class="modal-body form-body">
+          <div class="sub" style="margin-bottom:10px">Your current semester's attendance, subjects, and timetable will be safely archived so you can switch back anytime.</div>
+          <label style="margin-top:0">New Semester Name</label>
+          <input id="new-sem-name" value="${esc(d.suggestedName || 'Semester 2')}" placeholder="e.g. Semester 2 or Even Sem 2027" />
+
+          <label>Start Date</label>
+          <input id="new-sem-date" type="date" value="${esc(d.today || '')}" />
+
+          <div class="row" style="margin-top:14px;gap:10px;align-items:center">
+            <input type="checkbox" id="new-sem-keep-subjects" style="width:auto;margin:0" />
+            <label for="new-sem-keep-subjects" style="margin:0;font-weight:500;color:var(--text)">Copy current subject list (timetable still starts fresh)</label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn" data-action="close-modal">Cancel</button>
+          <button class="btn primary block" data-action="create-semester">Start Semester</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function aiTimetableScan(d) {
+    const geminiKey = d.geminiKey || (typeof localStorage !== 'undefined' ? localStorage.getItem('gemini_api_key') || '' : '');
+    const res = d.result || null;
+    const daysOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    return `
+    ${topbar('AI Timetable & Subject Scan', { back: true })}
+    <div class="content">
+      <div class="card glow" style="padding:14px 16px">
+        <div class="name" style="font-size:15px">✨ Scan Timetable Image or Text</div>
+        <div class="sub" style="margin-top:4px">Upload a photo/screenshot of your college timetable (or paste text). AI will automatically extract all <b>subjects</b> and <b>weekly periods</b>.</div>
+      </div>
+
+      <div class="card">
+        <label style="margin-top:0">1. Timetable Photo / Screenshot</label>
+        <input type="file" id="tt-scan-file" accept="image/*" style="display:none" />
+        <button class="btn block" data-action="trigger-tt-scan-file" style="border-style:dashed;padding:18px 14px;flex-direction:column;gap:6px">
+          <span style="font-size:22px">📷</span>
+          <span>${d.imageName ? `Selected: ${esc(d.imageName)}` : 'Tap to Take Photo or Upload Timetable Image'}</span>
+        </button>
+        ${d.imagePreviewUrl ? `
+        <div style="margin-top:10px;text-align:center">
+          <img src="${d.imagePreviewUrl}" alt="Timetable preview" style="max-width:100%;max-height:220px;border-radius:12px;border:1px solid var(--card-border)" />
+        </div>` : ''}
+
+        <label>2. Or Paste Timetable Text / Notes <span class="muted" style="font-weight:400">(optional)</span></label>
+        <textarea id="tt-scan-text" rows="4" placeholder="Example:&#10;Mon: P1 AMED, P2 QCD, P3 Seminar, P4 VAC&#10;Tue: P1 VL, P2 VL, P3 VL, P4 VL">${esc(d.text || '')}</textarea>
+
+        <label>3. Apply Timetable From Date</label>
+        <input type="date" id="tt-scan-effective-date" value="${esc(d.effectiveDate || '')}" />
+
+        <label>4. Gemini API Key <span class="muted" style="font-weight:400">(required for image scan)</span></label>
+        <input id="tt-scan-gemini-key" type="password" value="${esc(geminiKey)}" placeholder="AIzaSy..." />
+
+        <div class="btn-row" style="margin-top:14px">
+          <button class="btn primary block" data-action="run-ai-tt-scan">✨ Scan with Gemini AI</button>
+          <button class="btn block" data-action="run-offline-tt-parse">⚡ Parse Text</button>
+        </div>
+      </div>
+
+      ${res ? `
+      <div class="section-title">Detected Subjects (${res.subjects.length})</div>
+      <div class="card">
+        ${res.subjects.length === 0 ? `<div class="empty small">No subjects detected.</div>` :
+          res.subjects.map((s, idx) => `
+          <div class="list-item">
+            <input type="checkbox" class="tt-scan-subj-chk" data-idx="${idx}" ${s.selected !== false ? 'checked' : ''} style="width:auto;margin:0" />
+            <div style="flex:1;min-width:0">
+              <div class="row" style="gap:6px">
+                <span class="subject-code-tag" style="padding:2px 7px;font-size:11px">${esc(s.code)}</span>
+                ${s.exists ? `<span class="badge muted" style="font-size:10.5px">Existing</span>` : `<span class="badge present" style="font-size:10.5px">New</span>`}
+              </div>
+              <div class="name" style="margin-top:2px">${esc(s.name)}</div>
+            </div>
+          </div>`).join('')}
+      </div>
+
+      <div class="section-title">Detected Timetable (${res.timetable.length} slots)</div>
+      <div class="card">
+        ${res.timetable.length === 0 ? `<div class="empty small">No timetable slots detected.</div>` :
+          daysOrder.map(day => {
+            const slots = res.timetable.filter(t => t.day === day).sort((a, b) => a.period - b.period);
+            if (!slots.length) return '';
+            return `
+            <div style="margin-bottom:12px">
+              <div class="small" style="font-weight:700;color:var(--accent);margin-bottom:6px">${day}</div>
+              ${slots.map(t => `
+              <div class="row between" style="padding:6px 0;border-bottom:1px solid var(--card-border);font-size:13px">
+                <div><b>P${t.period}</b> &middot; <span class="subject-code-tag" style="padding:1px 6px;font-size:10.5px">${esc(t.code)}</span> ${esc(t.subject)}</div>
+                <span class="muted small">${esc(t.time || '')}</span>
+              </div>`).join('')}
+            </div>`;
+          }).join('')}
+        <button class="btn primary block" style="margin-top:10px" data-action="commit-ai-tt-scan">
+          Save ${res.subjects.length} Subjects &amp; ${res.timetable.length} Timetable Slots
+        </button>
+      </div>` : ''}
+    </div>`;
+  }
+
+  // ---------------- Timetable Manager ----------------
+  function timetableManager(d) {
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const activeDay = d.day || 'Monday';
+    const effDate = d.effectiveDate || '';
+    const revisions = d.revisions || [];
+    return `
+    ${topbar('Timetable', { back: true, right: `<a href="#/ai-scan-timetable" class="icon-btn primary" style="text-decoration:none">✨ AI Scan</a>` })}
+    <div class="content">
+      <div class="card glow" style="padding:14px 15px">
+        <div class="name" style="font-size:14.5px">Permanent Timetable Changes</div>
+        <div class="sub" style="margin-top:3px">Any change you save applies permanently from the <b>Effective From</b> date onwards until the next change — past dates stay untouched.</div>
+        <label style="margin-top:10px">Effective From Date</label>
+        <input type="date" id="tt-effective-date" value="${esc(effDate)}" />
+        ${revisions.length > 0 ? `
+        <div class="tabbar" style="margin-top:8px;margin-bottom:0">
+          ${revisions.map(r => `
+          <span class="chip ${r === effDate ? 'active' : ''}" data-action="select-timetable-revision" data-date="${r}" style="font-size:11.5px;padding:4px 10px">
+            From ${esc(fmtDateShort(r))}
+          </span>`).join('')}
+        </div>` : ''}
+      </div>
+
+      <div class="tabbar" style="margin-bottom:12px">
+        ${days.map(day => `
+        <span class="chip ${activeDay === day ? 'active' : ''}" data-action="select-timetable-day" data-day="${day}">
+          ${day.slice(0, 3)}
+        </span>`).join('')}
+      </div>
+
+      <div class="section-title">${esc(activeDay)} &middot; Periods 1–8</div>
+      <div class="card">
+        ${d.slots.map(slot => `
+        <div class="list-item">
+          <div class="avatar ${slot.entry ? '' : 'soft'}">P${slot.period}</div>
+          <div style="flex:1;min-width:0">
+            ${slot.entry ? `
+              <div class="row" style="gap:6px;margin-bottom:2px">
+                <span class="subject-code-tag" style="padding:2px 7px;font-size:11px">${esc(slot.entry.code)}</span>
+                <span class="small muted">${esc(slot.entry.time || slot.defaultTime)}</span>
+              </div>
+              <div class="name">${esc(slot.entry.subject || slot.entry.code)}</div>
+            ` : `
+              <div class="name muted">Unassigned</div>
+              <div class="sub">${esc(slot.defaultTime)}</div>
+            `}
+          </div>
+          <button class="btn sm ${slot.entry ? '' : 'primary'}" data-action="edit-timetable-slot" data-day="${esc(activeDay)}" data-period="${slot.period}">
+            ${slot.entry ? 'Edit' : 'Assign'}
+          </button>
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  function timetableSlotModal(d) {
+    const title = `${d.day} · Period ${d.period}`;
+    const effDate = d.effectiveDate || '';
+    const currentCode = d.current ? d.current.code : '';
+    const currentTime = (d.current && d.current.time) || d.defaultTime || '';
+    const options = d.subjectOptions || [];
+
+    return `
+    <div class="modal-backdrop" id="app-modal-backdrop">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>${esc(title)}</h3>
+          <button class="icon-btn" data-action="close-modal" style="border:none;background:transparent;font-size:18px">✕</button>
+        </div>
+        <div class="modal-body form-body">
+          <div class="sub" style="margin-bottom:10px">Applies permanently from <b>${esc(fmtDate(effDate))}</b> onwards until the next timetable change.</div>
+          <label style="margin-top:0">Subject / Activity</label>
+          <select id="tt-slot-subject">
+            <option value="">Select subject or activity...</option>
+            ${options.map(opt => `<option value="${esc(opt.code)}" ${Norm.isSameSubject(opt.code, currentCode, options, []) ? 'selected' : ''}>${esc(opt.code)} — ${esc(opt.name)}</option>`).join('')}
+          </select>
+
+          ${!d.periodFixed ? `
+          <label>Period</label>
+          <select id="tt-slot-period">
+            ${Array.from({length:8},(_,i)=>i+1).map(p=>`<option value="${p}" ${p===d.period?'selected':''}>Period ${p}</option>`).join('')}
+          </select>` : `<input type="hidden" id="tt-slot-period" value="${d.period}" />`}
+
+          <label>Time Slot</label>
+          <input id="tt-slot-time" value="${esc(currentTime)}" placeholder="e.g. 09.00-09.50" />
+        </div>
+        <div class="modal-footer">
+          ${d.current ? `<button class="btn danger" data-action="clear-timetable-slot" data-day="${esc(d.day||'')}" data-date="${esc(effDate)}" data-period="${d.period}" data-return="${esc(d.returnTo||'timetable')}">Remove</button>` : `<button class="btn" data-action="close-modal">Cancel</button>`}
+          <button class="btn primary block" data-action="save-timetable-slot" data-day="${esc(d.day||'')}" data-date="${esc(effDate)}" data-return="${esc(d.returnTo||'timetable')}">Save Change</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
   function importSuccess(r) {
     return `
     <div class="card">
@@ -1458,6 +1738,8 @@ const Render = (() => {
   // ---------------- More / Import / Settings ----------------
   function more() {
     const items = [
+      { href: '#/semesters', icon: 'calendar', title: 'Semesters', sub: 'Switch semester or start new semester & timetable' },
+      { href: '#/timetable', icon: 'calendar', title: 'Timetable', sub: 'Edit weekly schedule, Seminar, Library & labs' },
       { href: '#/monthly', icon: 'chart', title: 'Monthly Attendance Stats', sub: 'Month-by-month attendance & defaulters' },
       { href: '#/reports', icon: 'chart', title: 'Reports & Export', sub: 'Subject table, PNG cards & Excel/CSV' },
       { href: '#/calendar', icon: 'calendar', title: 'Academic Calendar', sub: 'Holidays, leaves & internal exams' },
@@ -1803,6 +2085,9 @@ const Render = (() => {
     dashboard, studentsList, studentDetail, studentForm,
     markHome, markPeriod, markSession,
     subjectsList, subjectDetail, subjectForm,
+    timetableManager, timetableSlotModal,
+    semestersList, newSemesterModal,
+    aiTimetableScan,
     lowAttendance, calendarHome, calendarDay,
     reports, monthlyView, more, importHome, importPreview, importSuccess, renderAIParsedPreview, backup, settings,
     imagePreviewModal, confirmModal, promptModal, marginBadge,

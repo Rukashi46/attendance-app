@@ -117,6 +117,11 @@ body {
   transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
 }
 .topbar .icon-btn:active { transform: scale(0.96); }
+.topbar .icon-btn[data-action="back"] {
+  min-width: 38px;
+  min-height: 36px;
+  padding: 7px 10px;
+}
 .topbar .icon-btn.primary {
   background: linear-gradient(135deg, var(--accent), #6366f1);
   color: #ffffff;
@@ -233,6 +238,8 @@ a.list-item:active { background: var(--card-sub); border-radius: 10px; }
   font-weight: 700;
   font-size: 13px;
   flex-shrink: 0;
+  overflow: hidden;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
   box-shadow: 0 3px 10px rgba(124, 58, 237, 0.25);
 }
@@ -411,8 +418,21 @@ label {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 10px 4px;
   border-bottom: 1px solid var(--card-border);
+}
+.mark-row > .row {
+  min-width: 0;
+  flex: 1;
+}
+.mark-row > .row > div:last-child {
+  min-width: 0;
+  flex: 1;
+}
+.mark-row .name,
+.mark-row .sub {
+  overflow-wrap: anywhere;
 }
 .mark-row:last-child { border-bottom: none; }
 .toggle-pa {
