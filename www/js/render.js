@@ -135,6 +135,7 @@ const Render = (() => {
       dashboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
       students: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="8" r="2.6"/><path d="M15.5 14c2.7.3 4.7 2.6 4.7 6"/></svg>',
       mark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/></svg>',
+      reports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>',
       subjects: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
       more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>',
     };
@@ -146,7 +147,7 @@ const Render = (() => {
       ['dashboard', '#/dashboard', 'Home'],
       ['students', '#/students', 'Students'],
       ['mark', '#/mark', 'Mark'],
-      ['subjects', '#/subjects', 'Subjects'],
+      ['reports', '#/reports', 'Reports'],
       ['more', '#/more', 'More'],
     ];
     return items.map(([key, href, label]) =>
@@ -161,6 +162,7 @@ const Render = (() => {
     return `
     ${topbar('CR Attendance', { logo: true, right: `<a href="#/semesters" class="icon-btn" style="text-decoration:none;font-size:12px">${esc(d.activeSemesterName || 'Semester 1')} &#9662;</a>` })}
     <div class="content">
+      <button class="sync-line" data-action="sync-status" id="sync-status-text">Checking sync…</button>
       <div class="card glow">
         <div class="row between" style="align-items:center">
           <div class="row" style="gap:14px">
@@ -249,12 +251,26 @@ const Render = (() => {
            <a href="#/low-attendance" class="btn sm">View</a></div>`}
       </div>
 
-      <div class="section-title">Latest import</div>
+    </div>`;
+  }
+
+  // ---------------- Join ----------------
+  function join() {
+    return `
+    ${topbar('CR Attendance', { logo: true })}
+    <div class="content">
       <div class="card">
-        ${d.lastImport
-          ? `<div class="small">Imported ${esc(fmtDate(d.lastImport.at.slice(0,10)))} — ${d.lastImport.inserted} new, ${d.lastImport.updated} updated${d.lastImport.conflictsRemaining ? `, <span style="color:var(--warn)">${d.lastImport.conflictsRemaining} unresolved conflicts</span>` : ''}.</div>`
-          : `<div class="empty small">No Excel import yet.</div>`}
-        <div style="margin-top:10px"><a href="#/import" class="btn sm block">Import / Re-sync Excel</a></div>
+        <h2 style="margin:0 0 4px;font-size:20px">Join your class</h2>
+        <p class="muted small" style="margin:0 0 12px">Ask your class representative for the Room Key.</p>
+        <label for="sync-key">Room Key</label>
+        <input id="sync-key" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button class="btn primary block" style="margin-top:14px" data-action="join-class">Join class</button>
+      </div>
+      <div class="section-title">Class representative</div>
+      <div class="card">
+        <p class="muted small" style="margin:0 0 12px">Setting up a new class? Import your register, then create a Room Key in Settings.</p>
+        <a href="#/import" class="btn block">Import Excel register</a>
+        <a href="#/students/new" class="btn block" style="margin-top:8px">Add students by hand</a>
       </div>
     </div>`;
   }
@@ -730,21 +746,14 @@ const Render = (() => {
         <button class="btn block" data-action="mark-all" data-status="P">Mark all present</button>
         <button class="btn block" data-action="mark-all" data-status="A">Mark all absent</button>
       </div>
+      <p class="small muted" style="margin:0 2px 8px">Everyone starts as present. Tap the absent students.</p>
       <div class="card">
         ${d.rows.map(r => `
-        <div class="mark-row">
-          <div class="row" style="align-items:center;gap:10px">
-            <div class="avatar" style="width:32px;height:32px;font-size:12px;font-weight:700;background:var(--card-sub);color:var(--accent)">${avatarLabel(r.rollNo, r.name)}</div>
-            <div>
-              <span class="name" style="font-size:14px;font-weight:600">${esc(r.name)}</span>
-              ${r.rollNo ? `<div class="sub" style="font-size:11px;color:var(--text-dim)">Roll #${esc(r.rollNo)}</div>` : ''}
-            </div>
-          </div>
-          <div class="toggle-pa" data-student="${r.studentId}">
-            <button class="${r.status==='P'?'on p':''}" data-action="set-status" data-student="${r.studentId}" data-status="P">P</button>
-            <button class="${r.status==='A'?'on a':''}" data-action="set-status" data-student="${r.studentId}" data-status="A">A</button>
-          </div>
-        </div>`).join('')}
+        <button type="button" class="mark-row" data-action="toggle-row" data-student="${esc(r.studentId)}" aria-pressed="${r.status === 'A'}">
+          <span class="avatar">${avatarLabel(r.rollNo, r.name)}</span>
+          <span class="mark-name">${esc(r.name)}</span>
+          <span class="status-pill">${r.status === 'A' ? 'Absent' : 'Present'}</span>
+        </button>`).join('')}
       </div>
       <div class="btn-row" style="margin-top:12px">
         <button class="btn ${d.locked?'':'danger'} block" data-action="toggle-lock">${d.locked ? 'Unlock period' : 'Lock period'}</button>
@@ -1780,6 +1789,7 @@ const Render = (() => {
       {
         title: 'Academic',
         items: [
+          { href: '#/subjects', icon: 'layers', title: 'Subjects', sub: 'Subject list and planned periods' },
           { href: '#/semesters', icon: 'layers', title: 'Semesters', sub: 'Switch semester or start new semester & timetable' },
           { href: '#/timetable', icon: 'clock', title: 'Timetable', sub: 'Edit weekly schedule, Seminar, Library & labs' },
           { href: '#/calendar', icon: 'calendar', title: 'Academic Calendar', sub: 'Holidays, leaves & internal exams' },
@@ -2038,9 +2048,6 @@ const Render = (() => {
           + ' at ' + dt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
       } catch (e) { lastSyncLabel = sc.lastSync.slice(0, 16).replace('T', ' '); }
     }
-    const isConfigured = !!(sc.syncKey && sc.supabaseUrl && sc.supabaseAnonKey);
-    const dotColor     = isConfigured ? 'var(--present)' : '#555';
-    const statusLabel  = isConfigured ? lastSyncLabel : 'Not configured — fill in the fields below';
     return `
     ${topbar('Settings', { back: true })}
     <div class="content">
@@ -2049,36 +2056,21 @@ const Render = (() => {
         ${['system','light','dark'].map(t => `<span class="chip ${d.theme===t?'active':''}" data-action="set-theme" data-value="${t}">${t[0].toUpperCase()+t.slice(1)}</span>`).join('')}
       </div>
 
-      <div class="section-title">☁️ Cloud Sync</div>
+      <div class="section-title">Class sync</div>
       <div class="card">
-        <div class="row between" style="margin-bottom:10px;align-items:center">
-          <div>
-            <div class="small" style="font-weight:600">Cloud Sync</div>
-            <div class="small muted" style="margin-top:2px">Syncs automatically across all devices</div>
-          </div>
-          <span style="font-size:20px">☁️</span>
-        </div>
-
-        <label style="margin-top:4px">Room Key <span class="muted small">(shared across your devices)</span></label>
-        <div style="display:flex;gap:8px;align-items:center">
-          <input id="sync-key" placeholder="e.g. ED-1A-2026" value="${esc(sc.syncKey||'')}" style="flex:1;margin:0" />
-          <button class="btn" data-action="copy-sync-key" style="padding:0 14px;height:44px;flex-shrink:0;font-size:18px" title="Copy room key">📋</button>
-        </div>
-
-        <div class="row between" style="margin-top:14px">
-          <span class="small">Auto-sync when connected</span>
-          <input type="checkbox" id="sync-auto" ${sc.autoSync!==false?'checked':''} style="width:auto;margin:0" />
-        </div>
-
-        <div class="btn-row" style="margin-top:14px">
-          <button class="btn primary block" data-action="save-sync-config">Save &amp; Sync</button>
-          <button class="btn block" data-action="sync-now">Sync Now 🔄</button>
-        </div>
-
-        <div class="small" style="margin-top:10px;display:flex;align-items:center;gap:6px" id="sync-status-text">
-          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dotColor};flex-shrink:0"></span>
-          ${esc(statusLabel)}
-        </div>
+        ${sc.linked ? `
+        <div class="name">Room Key: ${esc(sc.syncKey)}</div>
+        <div class="sub" style="margin:4px 0 12px">${esc(lastSyncLabel)}</div>
+        <button class="btn primary block" data-action="share-class">Invite classmates</button>
+        <div class="btn-row" style="margin-top:8px">
+          <button class="btn block" data-action="sync-now">Sync now</button>
+          <button class="btn block" data-action="leave-class">Stop syncing</button>
+        </div>` : `
+        <p class="small muted" style="margin:0 0 10px">Not syncing. Join an existing class, or create one from the device that has the correct data.</p>
+        <label for="sync-key">Room Key</label>
+        <input id="sync-key" value="${esc(sc.syncKey || '')}" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <button class="btn primary block" style="margin-top:12px" data-action="join-class">Join class</button>
+        <button class="btn block" style="margin-top:8px" data-action="create-class">Create class from this device</button>`}
       </div>
 
       <div class="section-title">Class setup</div>
@@ -2136,6 +2128,7 @@ const Render = (() => {
   }
 
   return {
+    join,
     esc, initials, fmtDate, fmtDateShort, dayNameOf, pctStr, pctClass, pctColor, barRow, subjectMarginChip, DAY_NAMES,
     topbar, bottomNav,
     dashboard, studentsList, studentDetail, studentForm,

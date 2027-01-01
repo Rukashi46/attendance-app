@@ -466,7 +466,6 @@ const Norm = (() => {
       // Group by canonical identity
       const groups = new Map();
       const toDelete = [];
-      let ghostCount = 0;
 
       for (const rec of allAttendance) {
         if (!rec) continue;
@@ -476,26 +475,6 @@ const Norm = (() => {
         const canonPeriod = period(rec.period);
         const canonSubj = resolveSubjectCode(rec.subjectCode, allSubjects, allTimetable);
         const canonKey = makeKey(canonStudentId, canonDate, canonPeriod, canonSubj);
-
-        // Check if this record is a ghost overlapping record from wrong timetable version
-        if (canonDate && canonDate < '2026-07-10') {
-          const [y, m, d] = canonDate.split('-').map(Number);
-          const dayOfWeek = new Date(y, m - 1, d).getDay();
-          let isGhost = false;
-          if (dayOfWeek === 4) { // Thursday: Old timetable was AMED on P1 & P2, LIBRARY on P5
-            if (canonPeriod === 1 && canonSubj !== 'AMED') isGhost = true;
-            else if (canonPeriod === 2 && canonSubj !== 'AMED') isGhost = true;
-            else if (canonPeriod === 5 && (canonSubj === 'AMED' || /AMED|23EDFC02/i.test(canonSubj))) isGhost = true;
-          } else if (dayOfWeek === 5) { // Friday: Old timetable was SEMINAR on P3
-            if (canonPeriod === 3 && (canonSubj === 'AMED' || /AMED|23EDFC02/i.test(canonSubj))) isGhost = true;
-          }
-          if (isGhost) {
-            toDelete.push(rec.key);
-            if (rec.key !== canonKey) toDelete.push(canonKey);
-            ghostCount++;
-            continue;
-          }
-        }
 
         if (!groups.has(canonKey)) groups.set(canonKey, []);
         groups.get(canonKey).push({
@@ -552,37 +531,6 @@ const Norm = (() => {
         await dbInstance.putMany('attendance', toPut);
       }
 
-      // Ensure both old and new timetable versions exist in DB
-      try {
-        if (allTimetable && allTimetable.length > 0) {
-          const hasOld = allTimetable.some(e => e.version === 'old');
-          if (!hasOld) {
-            const updatedNew = allTimetable.map(e => ({
-              ...e,
-              version: 'new',
-              effectiveFrom: '2026-07-10',
-              effectiveUntil: null,
-            }));
-            const generatedOld = allTimetable.map(e => {
-              const clone = { ...e, version: 'old', effectiveFrom: '2026-07-01', effectiveUntil: '2026-07-09' };
-              delete clone.id;
-              if (clone.day === 'Thursday') {
-                if (clone.period === 1) { clone.code = 'AMED'; clone.subject = 'Applied Mathematics for Engineering Design'; }
-                else if (clone.period === 2) { clone.code = 'AMED'; clone.subject = 'Applied Mathematics for Engineering Design'; }
-                else if (clone.period === 5) { clone.code = 'LIBRARY'; clone.subject = 'Library'; }
-              } else if (clone.day === 'Friday') {
-                if (clone.period === 3) { clone.code = 'SEMINAR'; clone.subject = 'Seminar'; }
-              }
-              return clone;
-            });
-            await dbInstance.clearStore('timetable');
-            await dbInstance.putMany('timetable', [...generatedOld, ...updatedNew]);
-          }
-        }
-      } catch (ttErr) {
-        console.warn('Timetable version migration error:', ttErr);
-      }
-
       // Purge any bogus leave entries erroneously created from blank merged cells in Excel
       try {
         const cal = await dbInstance.getMeta('academicCalendar', {});
@@ -600,7 +548,7 @@ const Norm = (() => {
         }
       } catch (_) {}
 
-      return { duplicatesRemoved, migrated, ghostsRemoved: ghostCount, totalCanonical: toPut.length };
+      return { duplicatesRemoved, migrated, totalCanonical: toPut.length };
     } catch (err) {
       console.warn('Attendance cleanup error:', err);
       return { error: err };

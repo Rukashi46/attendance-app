@@ -1,6 +1,6 @@
 {
   "name": "cr-attendance",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Class Representative Attendance Management App (Capacitor + offline-first web app)",
   "scripts": {
     "dev": "serve -l 3001 www",

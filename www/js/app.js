@@ -10,7 +10,7 @@
     threshold: 75, theme: 'system', classInfo: {}, lastImport: null,
     allocatedPeriods: {}, timetableOverrides: {}, academicCalendar: {},
     semesters: [], activeSemesterId: null,
-    syncConfig: { enabled: false, syncKey: '', autoSync: true }
+    syncConfig: { syncKey: '', linked: false, autoSync: true }
   };
 
   const DEFAULT_PERIOD_TIMES = {
@@ -230,47 +230,6 @@
     cache.timetable = await DB.getAll('timetable');
     cache.attendance = await DB.getAll('attendance');
 
-    const hasInitialized = await DB.getMeta('hasInitialized', false);
-    const attendanceClearedAt = await DB.getMeta('attendanceClearedAt', null);
-    const hasAnyExistingData =
-      cache.students.length > 0 ||
-      cache.subjects.length > 0 ||
-      cache.timetable.length > 0 ||
-      cache.attendance.length > 0;
-
-    // Preserve all existing user data across app updates; only seed INITIAL_DATA once on a brand-new install
-    if (hasAnyExistingData) {
-      if (!hasInitialized) {
-        await DB.setMeta('hasInitialized', true);
-      }
-    } else if (!hasInitialized && !attendanceClearedAt && typeof INITIAL_DATA !== 'undefined' && INITIAL_DATA.students) {
-      try {
-        if (INITIAL_DATA.students && INITIAL_DATA.students.length > 0) {
-          await DB.putMany('students', INITIAL_DATA.students);
-          cache.students = (typeof Norm !== 'undefined' && Norm.sortStudents)
-            ? Norm.sortStudents(INITIAL_DATA.students)
-            : INITIAL_DATA.students;
-        }
-        if (INITIAL_DATA.subjects && INITIAL_DATA.subjects.length > 0) {
-          await DB.putMany('subjects', INITIAL_DATA.subjects);
-          cache.subjects = INITIAL_DATA.subjects;
-        }
-        if (INITIAL_DATA.timetable && INITIAL_DATA.timetable.length > 0) {
-          await DB.putMany('timetable', INITIAL_DATA.timetable);
-          cache.timetable = INITIAL_DATA.timetable;
-        }
-        if (INITIAL_DATA.attendance && INITIAL_DATA.attendance.length > 0) {
-          await DB.putMany('attendance', INITIAL_DATA.attendance);
-          cache.attendance = INITIAL_DATA.attendance;
-        }
-        await DB.setMeta('hasInitialized', true);
-      } catch (seedErr) {
-        console.warn('Initial data auto-seed error:', seedErr);
-      }
-    } else if (!hasInitialized) {
-      await DB.setMeta('hasInitialized', true);
-    }
-    await DB.setMeta('appVersion', '1.1.0').catch(() => {});
     cache.threshold = await DB.getMeta('threshold', 75);
     cache.theme = await DB.getMeta('theme', 'system');
     cache.classInfo = await DB.getMeta('classInfo', {});
@@ -300,66 +259,38 @@
       cache.activeSemesterId = initId;
       await DB.setMeta('semesters', cache.semesters);
       await DB.setMeta('activeSemesterId', initId);
-    } else if (!cache.activeSemesterId || !cache.semesters.some((s) => s.id === cache.activeSemesterId)) {
-      cache.activeSemesterId = cache.semesters[0].id;
+    } else if (!cache.activeSemesterId || !cache.semesters.some((s) => s.id === cache.activeSemesterId && !s.deleted)) {
+      cache.activeSemesterId = (cache.semesters.find((s) => !s.deleted) || cache.semesters[0]).id;
       await DB.setMeta('activeSemesterId', cache.activeSemesterId);
     }
-    // Normalize syncConfig field names — fall back to hardcoded defaults if DB record is stale
-    const sc = await DB.getMeta('syncConfig', null) || {};
-    const SC_DEFAULTS = {
-      enabled: false,
-      syncKey: '',
-      supabaseUrl: 'https://dnslnjlpkshmaiwkbjuu.supabase.co',
-      supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuc2xuamxwa3NobWFpd2tianV1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwNTAxNTUsImV4cCI6MjEwNTYyNjE1NX0.pv1x2Rqe0eFuODCeqcG2Sgbn17ZYZq2WNioGRd6MidM',
-      autoSync: true
-    };
-    const savedKey = (sc.syncKey || sc.key || '').trim();
-    cache.syncConfig = {
-      enabled:         sc.enabled !== undefined ? !!sc.enabled : !!savedKey,
-      syncKey:         savedKey,
-      supabaseUrl:     SC_DEFAULTS.supabaseUrl,
-      supabaseAnonKey: SC_DEFAULTS.supabaseAnonKey,
-      autoSync:        sc.autoSync        !== undefined ? sc.autoSync
-                     : sc.auto           !== undefined ? sc.auto : SC_DEFAULTS.autoSync,
-      lastSync:        sc.lastSync        || null,
-    };
+    cache.syncConfig = (await DB.getMeta('syncConfig', null)) || { syncKey: '', linked: false, autoSync: true };
     applyTheme();
-    if (window.SyncEngine && !window.SyncEngine._hasInit) {
-      window.SyncEngine._hasInit = true;
+    if (!_syncStarted) {
+      _syncStarted = true;
+      SyncEngine.onStatusChange(paintSyncStatus);
+      window.addEventListener('app:data-synced', async () => {
+        const hash = location.hash || '#/dashboard';
+        // Never redraw over something the user is filling in
+        const busy = /^#\/(mark\/|join)|\/(new|edit)$/.test(hash) || document.getElementById('active-modal-container');
+        if (!busy) await dispatch();
+      });
       SyncEngine.init();
-      // Live status indicator — updates the dot + text in Settings without a full re-render
-      SyncEngine.onStatusChange((s) => {
-        const el = document.getElementById('sync-status-text');
-        if (!el) return;
-        const dotColor = {
-          synced:       'var(--present)',
-          syncing:      'var(--warn, #f59e0b)',
-          offline:      '#666',
-          error:        'var(--absent)',
-          unconfigured: '#444',
-        }[s.status] || '#444';
-        const label = {
-          syncing:      'Syncing…',
-          synced:       s.lastSync
-            ? 'Last synced: ' + new Date(s.lastSync).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-            : 'Synced',
-          offline:      'Offline — changes saved locally',
-          error:        'Sync error — tap Sync Now to retry',
-          unconfigured: 'Not configured — enter a Room Key above',
-        }[s.status] || 'Unknown';
-        el.innerHTML = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dotColor};flex-shrink:0"></span> ${label}`;
-      });
-
-      // Automatically refresh cache and active view when background or remote sync pulls updates
-      window.addEventListener('app:data-synced', async (e) => {
-        await loadCache();
-        const currentRoute = (window.location.hash.slice(1).split('?')[0]) || 'dashboard';
-        navigate(currentRoute);
-        if (e.detail && e.detail.count > 0) {
-          showToast(`Synced ${e.detail.count} update(s) automatically.`, 'info', 2200);
-        }
-      });
     }
+  }
+
+  let _syncStarted = false;
+  function paintSyncStatus(s) {
+    const el = document.getElementById('sync-status-text');
+    if (!el) return;
+    const time = s.lastSync ? new Date(s.lastSync).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
+    el.dataset.state = s.status;
+    el.textContent = {
+      syncing: 'Syncing…',
+      synced: time ? `Synced at ${time}` : 'Synced',
+      offline: 'Offline. Changes are saved on this device',
+      error: 'Sync failed. Tap to retry',
+      unconfigured: 'Not shared with your class yet. Tap to set up',
+    }[s.status];
   }
 
   function applyTheme() {
@@ -402,13 +333,14 @@
     [/^#\/backup$/, viewBackup],
     [/^#\/settings$/, viewSettings],
     [/^#\/more$/, viewMore],
+    [/^#\/join$/, () => { view().innerHTML = Render.join(); }],
     [/^#\/dashboard$/, viewDashboard],
   ];
 
   function navKeyForHash(hash) {
     if (hash.startsWith('#/students')) return 'students';
     if (hash.startsWith('#/mark')) return 'mark';
-    if (hash.startsWith('#/subjects')) return 'subjects';
+    if (hash.startsWith('#/reports') || hash.startsWith('#/monthly') || hash.startsWith('#/low-attendance')) return 'reports';
     if (hash.startsWith('#/dashboard') || hash === '' || hash === '#') return 'dashboard';
     return 'more';
   }
@@ -459,6 +391,12 @@
       if (navHistory.length > 30) navHistory.shift();
     }
     await loadCache();
+    // A brand-new device starts on the join screen
+    if ((hash === '#/dashboard') && !cache.students.length && !cache.syncConfig.linked) {
+      setActiveNav('dashboard');
+      view().innerHTML = Render.join();
+      return;
+    }
     setActiveNav(navKeyForHash(hash));
     for (const [re, handler] of routes) {
       const m = hash.match(re);
@@ -535,6 +473,7 @@
       lastImport: cache.lastImport,
     };
     view().innerHTML = Render.dashboard(data);
+    paintSyncStatus(SyncEngine.getStatus());
   }
 
   function filteredSortedStudents() {
@@ -662,7 +601,7 @@
         name: s.name,
         rollNo: s.rollNo || '',
         regNo: s.regNo || '',
-        status: rec ? rec.status : null,
+        status: rec ? rec.status : 'P',
       };
     });
     const calendarEvent = (cache.academicCalendar && cache.academicCalendar[normDate]) || null;
@@ -861,7 +800,6 @@
     await DB.setMeta('allocatedPeriods', {});
     await DB.setMeta('academicCalendar', {});
     await DB.setMeta('lastImport', null);
-    await DB.setMeta('attendanceClearedAt', new Date().toISOString());
     await DB.setMeta('hasInitialized', true);
 
     const nextClassInfo = { ...(cache.classInfo || {}), semester: name };
@@ -884,9 +822,11 @@
     const nextSemesters = [...(cache.semesters || []), newSem];
     await DB.setMeta('semesters', nextSemesters);
     await DB.setMeta('activeSemesterId', newId);
+    await DB.setMeta('currentSemester', { id: newId, updatedAt: new Date().toISOString() });
 
     timetableState.effectiveDate = effDate;
     await loadCache();
+    SyncEngine.autoSync();
     showToast(`Started ${name} with fresh attendance & timetable!`, 'success');
     viewSemesters();
   }
@@ -895,7 +835,7 @@
     const active = (cache.semesters || []).find((s) => s.id === cache.activeSemesterId);
     const stats = getStats();
     const overall = Calc.classOverall(stats);
-    const semesters = (cache.semesters || []).map((s) => {
+    const semesters = (cache.semesters || []).filter((s) => !s.deleted).map((s) => {
       if (s.id === cache.activeSemesterId) {
         return {
           ...s,
@@ -1115,6 +1055,18 @@
     });
   }
 
+  // Remember a deletion (or a timestamped change) on the open semester
+  async function updateActiveSemester(change) {
+    const list = await DB.getMeta('semesters', []);
+    const sem = list.find((s) => s.id === cache.activeSemesterId);
+    if (!sem) return;
+    sem.tomb = { subjects: {}, days: {}, calendar: {}, all: '', ...(sem.tomb || {}) };
+    change(sem);
+    await DB.setMeta('semesters', list);
+    cache.semesters = list;
+  }
+  const touchSettings = () => DB.setMeta('settingsUpdatedAt', new Date().toISOString());
+
   // ------------------------------------------------------------------
   // Actions
   // ------------------------------------------------------------------
@@ -1228,33 +1180,61 @@
       }
       cache.allocatedPeriods[code] = num;
       await DB.setMeta('allocatedPeriods', cache.allocatedPeriods);
+      await updateActiveSemester((sem) => { sem.allocUpdatedAt = new Date().toISOString(); });
       if (window.SyncEngine) SyncEngine.autoSync();
       await viewSubjectDetail(code);
       showToast(`Semester planned periods for ${code} set to ${num}.`, 'success');
       return;
     }
 
-    if (action === 'save-sync-config') {
-      const syncKey  = (document.getElementById('sync-key')?.value || '').trim();
-      const autoSync = !!document.getElementById('sync-auto')?.checked;
-      // URL and anon key are hardcoded in SyncEngine — not read from DOM
-      const enabled  = !!syncKey;
-      cache.syncConfig = {
-        ...cache.syncConfig,
-        enabled, syncKey, autoSync,
-        lastSync: cache.syncConfig?.lastSync || null,
-      };
-      if (window.SyncEngine) {
-        await SyncEngine.saveConfig(cache.syncConfig);
-        showToast('Connecting & syncing room…', 'info', 2000);
-        const res = await SyncEngine.syncNow();
-        await loadCache();
-        showToast(res.message, res.success ? 'success' : 'error');
-      } else {
-        await DB.setMeta('syncConfig', cache.syncConfig);
-        showToast('Sync settings saved.', 'success');
+    if (action === 'join-class' || action === 'create-class') {
+      const key = (document.getElementById('sync-key')?.value || '').trim();
+      if (key.length < 4) { showToast('Enter a Room Key of at least 4 characters.', 'error'); return; }
+      const creating = action === 'create-class';
+      if (!creating && cache.students.length) {
+        const ok = await openConfirmModal({
+          title: 'Replace data on this device?',
+          message: 'Joining downloads the class data and replaces what is on this device now. Export a backup first if this device has attendance that the class does not.',
+          confirmLabel: 'Join class',
+        });
+        if (!ok) return;
       }
-      viewSettings();
+      if (creating) {
+        if (!cache.students.length) { showToast('Add students or import your Excel register first.', 'error'); return; }
+        const ok = await openConfirmModal({
+          title: 'Use this device as the class data?',
+          message: `${cache.students.length} students, ${cache.subjects.length} subjects and ${cache.attendance.length} records in the open semester (plus other semesters) will be shared with everyone who has this key. Do this from the device whose data is correct.`,
+          confirmLabel: 'Create class',
+        });
+        if (!ok) return;
+      }
+      btn.disabled = true;
+      const res = await SyncEngine[creating ? 'createClass' : 'joinClass'](key);
+      btn.disabled = false;
+      showToast(res.message, res.success ? 'success' : 'error', 5000);
+      if (res.success) location.hash = '#/dashboard';
+      await dispatch();
+      return;
+    }
+
+    if (action === 'leave-class') {
+      const ok = await openConfirmModal({
+        title: 'Stop syncing this device?',
+        message: 'Data stays on this device and in the cloud. You can join again with the Room Key.',
+        confirmLabel: 'Stop syncing',
+      });
+      if (!ok) return;
+      await SyncEngine.leaveClass();
+      await dispatch();
+      return;
+    }
+
+    if (action === 'share-class') {
+      const text = `Join our class attendance. Open CR Attendance, enter Room Key: ${cache.syncConfig.syncKey}`;
+      try {
+        if (navigator.share) await navigator.share({ text });
+        else { await navigator.clipboard.writeText(text); showToast('Invite copied.', 'success'); }
+      } catch (e) { /* share sheet dismissed */ }
       return;
     }
 
@@ -1272,18 +1252,16 @@
     }
 
     if (action === 'sync-now') {
-      if (!window.SyncEngine) {
-        showToast('Sync engine is initializing. Please try again in a moment.', 'error');
-        return;
-      }
-      const stEl = document.getElementById('sync-status-text');
-      if (stEl) stEl.innerText = 'Status: Syncing...';
       const res = await SyncEngine.syncNow();
-      await loadCache();
       showToast(res.message, res.success ? 'success' : 'error');
-      const h = location.hash;
-      if (h === '#/settings') viewSettings();
-      else if (h === '#/dashboard' || h === '' || h === '#') viewDashboard();
+      await dispatch();
+      return;
+    }
+
+    if (action === 'sync-status') {
+      if (!SyncEngine.getStatus().linked) { location.hash = '#/settings'; return; }
+      const res = await SyncEngine.syncNow();
+      showToast(res.message, res.success ? 'success' : 'error');
       return;
     }
 
@@ -1455,32 +1433,20 @@
       return;
     }
 
-    if (action === 'set-status') {
-      const studentId = btn.dataset.student, status = btn.dataset.status;
+    if (action === 'toggle-row') {
       if (markPeriodState.locked) {
-        const ok = await openConfirmModal({
-          title: 'Period is locked',
-          message: 'This period is locked. Edit attendance anyway?',
-          confirmLabel: 'Edit anyway',
-        });
+        const ok = await openConfirmModal({ title: 'Period is locked', message: 'This period is locked. Edit attendance anyway?', confirmLabel: 'Edit anyway' });
         if (!ok) return;
+        markPeriodState.locked = false;
       }
-      const row = markPeriodState.rows.find((r) => r.studentId === studentId);
-      if (row) {
-        row.status = row.status === status ? row.status : status;
-        const wrap = btn.parentElement;
-        if (wrap) {
-          wrap.querySelectorAll('button').forEach((b) => {
-            b.className = b.dataset.status === row.status ? (row.status === 'P' ? 'on p' : 'on a') : '';
-          });
-        }
-        const countsEl = document.getElementById('mark-live-counts');
-        if (countsEl) {
-          const p = markPeriodState.rows.filter(r => r.status === 'P').length;
-          const a = markPeriodState.rows.length - p;
-          countsEl.innerHTML = `<span class="badge present">${p} P</span><span class="badge absent">${a} A</span>`;
-        }
-      }
+      const row = markPeriodState.rows.find((r) => r.studentId === btn.dataset.student);
+      if (!row) return;
+      row.status = row.status === 'A' ? 'P' : 'A';
+      btn.setAttribute('aria-pressed', String(row.status === 'A'));
+      btn.querySelector('.status-pill').textContent = row.status === 'A' ? 'Absent' : 'Present';
+      const absent = markPeriodState.rows.filter((r) => r.status === 'A').length;
+      document.getElementById('mark-live-counts').innerHTML =
+        `<span class="badge present">${markPeriodState.rows.length - absent} P</span><span class="badge absent">${absent} A</span>`;
       return;
     }
     if (action === 'mark-all') {
@@ -1509,6 +1475,7 @@
         }
       }
       await loadCache();
+      SyncEngine.autoSync();
       showToast('Attendance saved.', 'success');
       location.hash = '#/mark';
       return;
@@ -1516,7 +1483,7 @@
 
     if (action === 'open-new-semester-modal') {
       closeModal();
-      const nextNum = (cache.semesters ? cache.semesters.length : 1) + 1;
+      const nextNum = (cache.semesters || []).filter((s) => !s.deleted).length + 1;
       const html = Render.newSemesterModal({
         suggestedName: `Semester ${nextNum}`,
         today: todayIso(),
@@ -1533,12 +1500,12 @@
       const keepSubjects = !!document.getElementById('new-sem-keep-subjects')?.checked;
       if (!name) { showToast('Semester name is required.', 'error'); return; }
       closeModal();
-      await createNewSemester({ name, startDate, keepSubjects });
+      await SyncEngine.exclusive(() => createNewSemester({ name, startDate, keepSubjects }));
       return;
     }
     if (action === 'switch-semester') {
       const semId = btn.dataset.id;
-      await switchToSemester(semId);
+      await SyncEngine.exclusive(() => switchToSemester(semId));
       return;
     }
     if (action === 'delete-semester') {
@@ -1555,9 +1522,10 @@
         danger: true,
       });
       if (!ok) return;
-      const nextList = (cache.semesters || []).filter((s) => s.id !== semId);
+      const nextList = (cache.semesters || []).map((s) => s.id === semId ? { ...s, deleted: true, snapshot: null } : s);
       await DB.setMeta('semesters', nextList);
       await loadCache();
+      SyncEngine.autoSync();
       showToast('Archived semester deleted.', 'success');
       viewSemesters();
       return;
@@ -1665,7 +1633,7 @@
       let addedSubjects = 0;
       for (const s of selectedSubjects) {
         if (!cache.subjects.some((ex) => Norm.isSameSubject(ex.code, s.code, cache.subjects, []))) {
-          await DB.put('subjects', { code: s.code, name: s.name });
+          await DB.put('subjects', { code: s.code, name: s.name, updatedAt: new Date().toISOString() });
           addedSubjects++;
         }
       }
@@ -1674,15 +1642,15 @@
         for (const slot of res.timetable) {
           const existing = revEntries.find((e) => e.day && e.day.toLowerCase() === slot.day.toLowerCase() && e.period === slot.period);
           const entry = existing
-            ? { ...existing, code: slot.code, subject: slot.subject, time: slot.time || DEFAULT_PERIOD_TIMES[slot.period] || '', removed: false }
-            : { day: slot.day, period: slot.period, time: slot.time || DEFAULT_PERIOD_TIMES[slot.period] || '', code: slot.code, subject: slot.subject, version: 'rev_' + effDate, effectiveFrom: effDate, effectiveUntil: null };
+            ? { ...existing, code: slot.code, subject: slot.subject, time: slot.time || DEFAULT_PERIOD_TIMES[slot.period] || '', removed: false, updatedAt: new Date().toISOString() }
+            : { day: slot.day, period: slot.period, time: slot.time || DEFAULT_PERIOD_TIMES[slot.period] || '', code: slot.code, subject: slot.subject, version: 'rev_' + effDate, effectiveFrom: effDate, effectiveUntil: null, updatedAt: new Date().toISOString() };
           await DB.put('timetable', entry);
         }
       }
       timetableState.effectiveDate = effDate;
       ttScanState = { imageBase64: '', mimeType: '', imageName: '', imagePreviewUrl: '', text: '', effectiveDate: effDate, result: null };
       await loadCache();
-      if (window.SyncEngine && cache.syncConfig?.enabled) SyncEngine.autoSync();
+      if (window.SyncEngine) SyncEngine.autoSync();
       showToast(`Saved ${addedSubjects} new subject(s) & ${res.timetable.length} timetable slot(s)!`, 'success');
       location.hash = '#/timetable';
       return;
@@ -1738,18 +1706,18 @@
 
       const opt = getTimetableSubjectOptions().find((o) => o.code === code) || subjectByCode(code) || { code, name: code };
       if (!cache.subjects.some((s) => Norm.isSameSubject(s.code, opt.code, cache.subjects, []))) {
-        await DB.put('subjects', { code: opt.code, name: opt.name });
+        await DB.put('subjects', { code: opt.code, name: opt.name, updatedAt: new Date().toISOString() });
       }
 
       const revEntries = await ensureTimetableRevision(effDate);
       const existing = revEntries.find((e) => e.day && e.day.toLowerCase() === day.toLowerCase() && e.period === period);
       const entry = existing
-        ? { ...existing, code: opt.code, subject: opt.name, time, removed: false }
-        : { day, period, time, code: opt.code, subject: opt.name, version: 'rev_' + effDate, effectiveFrom: effDate, effectiveUntil: null };
+        ? { ...existing, code: opt.code, subject: opt.name, time, removed: false, updatedAt: new Date().toISOString() }
+        : { day, period, time, code: opt.code, subject: opt.name, version: 'rev_' + effDate, effectiveFrom: effDate, effectiveUntil: null, updatedAt: new Date().toISOString() };
       await DB.put('timetable', entry);
       await loadCache();
       closeModal();
-      if (window.SyncEngine && cache.syncConfig?.enabled) SyncEngine.autoSync();
+      if (window.SyncEngine) SyncEngine.autoSync();
       showToast(`Saved ${day} P${period} (${opt.code}) from ${Render.fmtDateShort(effDate)} onwards.`, 'success');
       if (returnTo === 'mark') viewMarkHome();
       else viewTimetable();
@@ -1764,11 +1732,11 @@
       const revEntries = await ensureTimetableRevision(effDate);
       const existing = revEntries.find((e) => e.day && e.day.toLowerCase() === day.toLowerCase() && e.period === period);
       if (existing && existing.id !== undefined) {
-        await DB.put('timetable', { ...existing, removed: true });
+        await DB.put('timetable', { ...existing, removed: true, updatedAt: new Date().toISOString() });
       }
       await loadCache();
       closeModal();
-      if (window.SyncEngine && cache.syncConfig?.enabled) SyncEngine.autoSync();
+      if (window.SyncEngine) SyncEngine.autoSync();
       showToast(`Removed ${day} P${period} from ${Render.fmtDateShort(effDate)} onwards.`, 'success');
       if (returnTo === 'mark') viewMarkHome();
       else viewTimetable();
@@ -1794,7 +1762,8 @@
         }
       }
 
-      await DB.put('subjects', { code, name });
+      await DB.put('subjects', { code, name, updatedAt: new Date().toISOString() });
+      await updateActiveSemester((sem) => { sem.allocUpdatedAt = new Date().toISOString(); });
 
       const allocNum = parseInt(allocRaw, 10);
       const nextAlloc = { ...(cache.allocatedPeriods || {}) };
@@ -1806,7 +1775,7 @@
       await DB.setMeta('allocatedPeriods', nextAlloc);
 
       await loadCache();
-      if (window.SyncEngine && cache.syncConfig?.enabled) {
+      if (window.SyncEngine) {
         SyncEngine.autoSync();
       }
       showToast(origCode ? `Updated ${code}.` : `Added subject ${code}.`, 'success');
@@ -1822,12 +1791,13 @@
         danger: true,
       });
       if (!ok) return;
+      await updateActiveSemester((sem) => { sem.tomb.subjects[code] = new Date().toISOString(); sem.allocUpdatedAt = new Date().toISOString(); });
       await DB.del('subjects', code);
       const nextAlloc = { ...(cache.allocatedPeriods || {}) };
       delete nextAlloc[code];
       await DB.setMeta('allocatedPeriods', nextAlloc);
       await loadCache();
-      if (window.SyncEngine && cache.syncConfig?.enabled) {
+      if (window.SyncEngine) {
         SyncEngine.autoSync();
       }
       showToast(`Removed subject ${code}.`, 'success');
@@ -1846,11 +1816,12 @@
       const nameKey = Importer.nameKey(name);
       if (id) {
         const existing = studentById(id);
-        await DB.put('students', { ...existing, name, regNo, rollNo, nameKey });
+        await DB.put('students', { ...existing, name, regNo, rollNo, nameKey, updatedAt: new Date().toISOString() });
       } else {
-        await DB.put('students', { id: 'stu_' + Date.now().toString(36), name, regNo, rollNo, nameKey, active: true });
+        await DB.put('students', { id: 'stu_' + Date.now().toString(36), name, regNo, rollNo, nameKey, active: true, updatedAt: new Date().toISOString() });
       }
       await loadCache();
+      SyncEngine.autoSync();
       location.hash = '#/students';
       return;
     }
@@ -1864,10 +1835,11 @@
       if (!ok) return;
       const studentId = btn.dataset.id;
       await DB.del('students', studentId);
+      const gone = await DB.getMeta('studentsDeleted', {});
+      gone[studentId] = new Date().toISOString();
+      await DB.setMeta('studentsDeleted', gone);
       cache.students = cache.students.filter((s) => s.id !== studentId);
-      if (window.SyncEngine && cache.syncConfig?.enabled) {
-        await SyncEngine.pushNow().catch(() => {});
-      }
+      SyncEngine.autoSync();
       await loadCache();
       showToast('Student removed.', 'success');
       location.hash = '#/students';
@@ -1881,6 +1853,8 @@
     }
     if (action === 'set-threshold-default') {
       await DB.setMeta('threshold', parseInt(btn.dataset.value, 10));
+      await touchSettings();
+      SyncEngine.autoSync();
       await loadCache();
       viewSettings();
       return;
@@ -1900,6 +1874,8 @@
         academicYear: document.getElementById('s-year').value.trim(),
       };
       await DB.setMeta('classInfo', info);
+      await touchSettings();
+      SyncEngine.autoSync();
       showToast('Class setup saved.', 'success');
       return;
     }
@@ -1911,7 +1887,7 @@
         message: `Current attendance records:
 ${count.toLocaleString()}
 
-This action will permanently remove:
+This action will permanently remove them for the whole class:
 ${count.toLocaleString()} attendance records
 
 Students, subjects, timetable, quota settings, and settings will NOT be deleted.
@@ -1922,25 +1898,12 @@ You can import a fresh Excel attendance file afterwards.`,
       });
       if (!ok) return;
 
-      // 1. Clear local IndexedDB attendance store and reset import metadata
+      await updateActiveSemester((sem) => { sem.tomb.all = new Date().toISOString(); });
       await DB.clearStore('attendance');
       await DB.setMeta('lastImport', null);
-      const nowIso = new Date().toISOString();
-      await DB.setMeta('attendanceClearedAt', nowIso);
-      await DB.setMeta('hasInitialized', true);
-
-      // 2. Clear in-memory attendance cache
       cache.attendance = [];
       cache.lastImport = null;
-
-      // 3. Push cleared state directly to Supabase cloud sync if configured
-      if (window.SyncEngine) {
-        if (typeof SyncEngine.pushClearedAttendance === 'function') {
-          await SyncEngine.pushClearedAttendance().catch((err) => console.warn('Sync push cleared attendance error:', err));
-        } else if (cache.syncConfig?.enabled) {
-          await SyncEngine.pushNow().catch((err) => console.warn('Sync push error:', err));
-        }
-      }
+      SyncEngine.autoSync();
 
       await loadCache();
       showToast('Attendance data cleared successfully (0 records).');
@@ -1948,40 +1911,17 @@ You can import a fresh Excel attendance file afterwards.`,
       return;
     }
 
-    if (action === 'restore-initial-data') {
-      if (typeof INITIAL_DATA === 'undefined' || !INITIAL_DATA.students) {
-        showToast('Up-to-date dataset not available.', 'error');
-        return;
-      }
-      try {
-        await DB.clearStore('students');
-        await DB.clearStore('subjects');
-        await DB.clearStore('timetable');
-        await DB.clearStore('attendance');
-        await DB.putMany('students', INITIAL_DATA.students);
-        await DB.putMany('subjects', INITIAL_DATA.subjects);
-        await DB.putMany('timetable', INITIAL_DATA.timetable);
-        await DB.putMany('attendance', INITIAL_DATA.attendance);
-        await loadCache();
-        showToast(`Loaded all 11 students and ${INITIAL_DATA.attendance.length} records up to 15/10/2026!`, 'success');
-        location.hash = '#/dashboard';
-      } catch (err) {
-        showToast('Failed to load data: ' + err.message, 'error');
-      }
-      return;
-    }
-
     if (action === 'prompt-factory-reset') {
       const ok = await openConfirmModal({
         title: 'Factory Reset?',
-        message: `This will permanently erase ALL application data:
+        message: `This erases the data on THIS DEVICE only. The class data in the cloud is not touched:
 • All attendance records
 • All students
 • All subjects
 • Timetable
 • Class settings and quotas
 • Academic calendar
-• Cloud synchronization data
+• Room Key on this device
 
 This cannot be undone.`,
         confirmLabel: 'Erase Everything',
@@ -1989,14 +1929,7 @@ This cannot be undone.`,
       });
       if (!ok) return;
 
-      // 1. Wipe remote database in Supabase and cancel background sync polling
-      if (window.SyncEngine && typeof SyncEngine.factoryReset === 'function') {
-        try {
-          await SyncEngine.factoryReset();
-        } catch (e) {
-          console.warn('SyncEngine factoryReset error:', e);
-        }
-      }
+      SyncEngine.reset();
 
       // 2. Clear all local IndexedDB object stores
       try {
@@ -2037,13 +1970,10 @@ This cannot be undone.`,
         lastImport: null,
         allocatedPeriods: {},
         academicCalendar: {},
-        syncConfig: {
-          enabled: false,
-          syncKey: '',
-          supabaseUrl: 'https://dnslnjlpkshmaiwkbjuu.supabase.co',
-          supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuc2xuamxwa3NobWFpd2tianV1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwNTAxNTUsImV4cCI6MjEwNTYyNjE1NX0.pv1x2Rqe0eFuODCeqcG2Sgbn17ZYZq2WNioGRd6MidM',
-          autoSync: true,
-        },
+        semesters: [],
+        activeSemesterId: null,
+        timetableOverrides: {},
+        syncConfig: { syncKey: '', linked: false, autoSync: true },
       };
 
       studentsState.query = '';
@@ -2075,6 +2005,7 @@ This cannot be undone.`,
       if (!cache.academicCalendar) cache.academicCalendar = {};
       if (type === 'NORMAL') {
         delete cache.academicCalendar[dt];
+        await updateActiveSemester((sem) => { sem.tomb.calendar[dt] = new Date().toISOString(); });
       } else {
         cache.academicCalendar[dt] = {
           date: dt,
@@ -2085,9 +2016,7 @@ This cannot be undone.`,
       }
       await DB.setMeta('academicCalendar', cache.academicCalendar);
       await loadCache();
-      if (window.SyncEngine && cache.syncConfig?.enabled) {
-        SyncEngine.sync({ force: true }).catch(() => {});
-      }
+      SyncEngine.autoSync();
       showToast(`Calendar status saved for ${Render.fmtDate(dt)}.`);
       viewCalendarDay(dt);
       return;
@@ -2097,11 +2026,10 @@ This cannot be undone.`,
       const dt = btn.dataset.date || calendarState.date;
       if (cache.academicCalendar && cache.academicCalendar[dt]) {
         delete cache.academicCalendar[dt];
+        await updateActiveSemester((sem) => { sem.tomb.calendar[dt] = new Date().toISOString(); });
         await DB.setMeta('academicCalendar', cache.academicCalendar);
         await loadCache();
-        if (window.SyncEngine && cache.syncConfig?.enabled) {
-          SyncEngine.sync({ force: true }).catch(() => {});
-        }
+        SyncEngine.autoSync();
         showToast(`Restored ${Render.fmtDate(dt)} as normal working day.`);
         viewCalendarDay(dt);
       }
@@ -2118,11 +2046,10 @@ This cannot be undone.`,
         danger: true,
       });
       if (!ok) return;
+      await updateActiveSemester((sem) => { sem.tomb.days[dt] = new Date().toISOString(); });
       await DB.deleteAttendanceByDate(dt);
       cache.attendance = cache.attendance.filter((a) => Norm.date(a.date) !== dt);
-      if (window.SyncEngine && cache.syncConfig?.enabled) {
-        await SyncEngine.pushNow().catch(() => {});
-      }
+      SyncEngine.autoSync();
       await loadCache();
       showToast(`Deleted ${count} attendance record(s) for ${Render.fmtDate(dt)}.`);
       viewCalendarDay(dt);
@@ -2634,7 +2561,8 @@ This cannot be undone.`,
           await DB.clearStore(store);
           if (data[store]) await DB.putMany(store, data[store]);
         }
-        if (data.meta) for (const [k, v] of Object.entries(data.meta)) await DB.setMeta(k, v);
+        if (data.meta) for (const [k, v] of Object.entries(data.meta)) if (k !== 'syncConfig') await DB.setMeta(k, v);
+        await SyncEngine.loadConfig();
         await loadCache();
         showToast('Backup restored.', 'success');
         location.hash = '#/dashboard';
@@ -2872,7 +2800,9 @@ This cannot be undone.`,
         classInfo: cache.classInfo,
         lastImport: cache.lastImport,
         allocatedPeriods: cache.allocatedPeriods,
-        syncConfig: cache.syncConfig,
+        academicCalendar: cache.academicCalendar,
+        semesters: await DB.getMeta('semesters', []),
+        activeSemesterId: cache.activeSemesterId,
       },
     };
     const jsonStr = JSON.stringify(data, null, 2);

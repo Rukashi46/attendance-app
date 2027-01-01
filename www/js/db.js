@@ -79,6 +79,19 @@ const DB = (() => {
     });
   }
 
+  // Swap a store's contents in one transaction (all or nothing)
+  async function replaceAll(store, values) {
+    const t = await tx([store], 'readwrite');
+    const os = t.objectStore(store);
+    os.clear();
+    values.forEach((v) => os.put(v));
+    return new Promise((resolve, reject) => {
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error);
+    });
+  }
+
   async function del(store, key) {
     const t = await tx([store], 'readwrite');
     return reqToPromise(t.objectStore(store).delete(key));
@@ -160,6 +173,7 @@ const DB = (() => {
     get,
     put,
     putMany,
+    replaceAll,
     del,
     clearStore,
     clearAll,
