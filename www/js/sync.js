@@ -1,526 +1,276 @@
 /* ---------------------------------------------------------------------
- * Cloud Sync Engine — Supabase backend
+ * Class sync through Supabase database functions (see supabase/setup.sql).
  *
- * How it works:
- *   1. User fills in a Room Key in Settings.
- *   2. The Room Key becomes the sync_key primary-key value in the
- *      sync_data table. Every device sharing the same room key reads
- *      and writes the same row.
- *   3. Sync strategy: pull remote JSONB payload -> merge into local IDB
- *      (additive, never deletes) -> push the merged dataset back.
- *   4. Auto-sync fires on app launch, whenever the device comes online,
- *      on app resume/focus, periodically every 25s, and on every data save.
+ * A device is "linked" to a class by creating it (CR) or joining it.
+ * Devices holding the CR PIN may change anything; others may only mark.
+ * Each sync is pull -> merge -> push, and a push is refused if someone
+ * else saved in between.
  * ------------------------------------------------------------------- */
 const SyncEngine = (() => {
+  const URL_BASE = 'https://dnslnjlpkshmaiwkbjuu.supabase.co';
+  const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuc2xuamxwa3NobWFpd2tianV1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwNTAxNTUsImV4cCI6MjEwNTYyNjE1NX0.pv1x2Rqe0eFuODCeqcG2Sgbn17ZYZq2WNioGRd6MidM';
 
-  let syncConfig = {
-    enabled: false,
-    syncKey: '',
-    supabaseUrl: 'https://dnslnjlpkshmaiwkbjuu.supabase.co',
-    supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuc2xuamxwa3NobWFpd2tianV1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwNTAxNTUsImV4cCI6MjEwNTYyNjE1NX0.pv1x2Rqe0eFuODCeqcG2Sgbn17ZYZq2WNioGRd6MidM',
-    autoSync: true,
-    lastSync: null,
-  };
-
-  let status = 'unconfigured'; // 'unconfigured' | 'synced' | 'syncing' | 'offline' | 'error'
+  const blank = () => ({ syncKey: '', pin: '', linked: false, autoSync: true, lastSync: null });
+  let config = blank();
+  let lastRemote = null;   // { key, rev, doc } so unchanged data is not downloaded again
+  let status = 'unconfigured';
   let listeners = [];
   let pollInterval = null;
+  let queue = Promise.resolve();
+
+  // Runs tasks one at a time so a sync never overlaps a semester switch
+  function exclusive(task) {
+    const run = queue.then(task, task);
+    queue = run.catch(() => {});
+    return run;
+  }
 
   function onStatusChange(fn) { listeners.push(fn); }
-  function notify() { listeners.forEach(fn => fn(getStatus())); }
-
   function getStatus() {
     return {
-      status: !navigator.onLine ? 'offline' : status,
-      isOnline: navigator.onLine,
-      lastSync: syncConfig.lastSync,
-      syncKey: syncConfig.syncKey,
-      enabled: syncConfig.enabled,
+      status: !config.linked ? 'unconfigured' : !navigator.onLine ? 'offline' : status,
+      linked: config.linked,
+      lastSync: config.lastSync,
+      syncKey: config.syncKey,
+      isCR: !config.linked || !!config.pin,
     };
   }
+  function setStatus(s) { status = s; listeners.forEach((fn) => fn(getStatus())); }
 
-  // Hardcoded Supabase credentials — syncKey defaults to empty so fresh installs
-  // have NO pre-filled key until the user enters their own.
-  const DEFAULTS = {
-    enabled:         false,
-    syncKey:         '',
-    supabaseUrl:     'https://dnslnjlpkshmaiwkbjuu.supabase.co',
-    supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuc2xuamxwa3NobWFpd2tianV1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwNTAxNTUsImV4cCI6MjEwNTYyNjE1NX0.pv1x2Rqe0eFuODCeqcG2Sgbn17ZYZq2WNioGRd6MidM',
-    autoSync:        true,
-  };
-
-  // Config persistence — once a key is entered, it stays permanently in IndexedDB
   async function loadConfig() {
-    const saved = await DB.getMeta('syncConfig', null);
-    if (saved) {
-      const savedKey = (saved.syncKey || saved.key || '').trim();
-      syncConfig = {
-        ...syncConfig,
-        ...saved,
-        supabaseUrl:     DEFAULTS.supabaseUrl,
-        supabaseAnonKey: DEFAULTS.supabaseAnonKey,
-        syncKey:         savedKey,
-        enabled:         !!savedKey && (saved.enabled !== false),
-        autoSync:        saved.autoSync !== undefined ? saved.autoSync
-                       : saved.auto    !== undefined ? saved.auto : DEFAULTS.autoSync,
-      };
-    } else {
-      syncConfig = { ...syncConfig, ...DEFAULTS };
-    }
-    status = _isFullyConfigured()
-      ? (navigator.onLine ? 'synced' : 'offline')
-      : 'unconfigured';
-    notify();
-
-    // Auto-sync immediately on load if configured and online
-    if (_isFullyConfigured() && syncConfig.autoSync && navigator.onLine) {
-      syncNow().catch(err => console.warn('Auto-sync on load error:', err));
-    }
-  }
-
-  async function saveConfig(cfg) {
-    const rawKey = (cfg.syncKey || cfg.key || '').trim();
-    syncConfig = {
-      ...syncConfig,
-      ...cfg,
-      syncKey: rawKey,
-      enabled: !!rawKey && (cfg.enabled !== false),
-      supabaseUrl:     DEFAULTS.supabaseUrl,
-      supabaseAnonKey: DEFAULTS.supabaseAnonKey,
+    const saved = (await DB.getMeta('syncConfig', null)) || {};
+    config = {
+      ...blank(),
+      syncKey: (saved.syncKey || '').trim(),
+      pin: saved.pin || '',
+      linked: !!saved.linked && !!saved.v4,
+      autoSync: saved.autoSync !== false,
+      lastSync: saved.lastSync || null,
     };
-    await DB.setMeta('syncConfig', syncConfig);
-    status = _isFullyConfigured() ? 'synced' : 'unconfigured';
-    notify();
+    setStatus(config.linked ? 'synced' : 'unconfigured');
+    return config;
+  }
+  async function saveConfig(patch) {
+    config = { ...config, ...patch };
+    await DB.setMeta('syncConfig', { ...config, v4: true });
+    setStatus(config.linked ? status : 'unconfigured');
   }
 
-  function _isFullyConfigured() {
-    return !!(
-      syncConfig.enabled &&
-      syncConfig.syncKey &&
-      syncConfig.supabaseUrl &&
-      syncConfig.supabaseAnonKey
-    );
-  }
-
-  // Supabase REST helpers
-  function _sbHeaders() {
-    return {
-      'Content-Type': 'application/json',
-      'apikey': syncConfig.supabaseAnonKey,
-      'Authorization': 'Bearer ' + syncConfig.supabaseAnonKey,
-      'Prefer': 'return=minimal',
-    };
-  }
-
-  // GET the payload for this room key (returns null if not found)
-  async function _sbPull() {
-    const base = syncConfig.supabaseUrl.replace(/\/$/, '');
-    const url = base + '/rest/v1/sync_data?sync_key=eq.' +
-      encodeURIComponent(syncConfig.syncKey) + '&select=payload';
-    const res = await fetch(url, { method: 'GET', headers: _sbHeaders() });
-    if (!res.ok) throw new Error('Supabase pull failed: ' + res.status + ' ' + res.statusText);
-    const rows = await res.json();
-    return (rows && rows.length > 0) ? rows[0].payload : null;
-  }
-
-  // UPSERT the payload for this room key
-  async function _sbPush(data) {
-    const base = syncConfig.supabaseUrl.replace(/\/$/, '');
-    const url = base + '/rest/v1/sync_data';
-    const headers = {
-      ..._sbHeaders(),
-      'Prefer': 'resolution=merge-duplicates,return=minimal',
-    };
-    const body = JSON.stringify({
-      sync_key: syncConfig.syncKey,
-      payload: data,
-      updated_at: new Date().toISOString(),
+  // ---- Supabase --------------------------------------------------------
+  async function rpc(name, args) {
+    const res = await fetch(`${URL_BASE}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: 'Bearer ' + ANON_KEY },
+      body: JSON.stringify(args),
+      cache: 'no-store',
     });
-    const res = await fetch(url, { method: 'POST', headers, body });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error('Supabase push failed: ' + res.status + ' ' + errText);
-    }
+    if (res.status === 404) throw new Error('Cloud sync is not set up yet. Run supabase/setup.sql in Supabase.');
+    if (!res.ok) throw new Error('Cloud request failed (' + res.status + ')');
+    return res.json();
   }
 
-  // Gather full local dataset
-  async function gatherLocalData() {
+  async function pull(key) {
+    const cached = lastRemote && lastRemote.key === key ? lastRemote : null;
+    const out = await rpc('cr_pull', { p_key: key, p_rev: cached ? cached.rev : 0 });
+    if (!out) return null;
+    lastRemote = { key, rev: out.rev, doc: out.doc || cached.doc };
+    return lastRemote;
+  }
+
+  // ---- IndexedDB <-> class document -----------------------------------
+  async function gather() {
+    const semesters = await DB.getMeta('semesters', []);
+    const activeId = await DB.getMeta('activeSemesterId', null);
+    const out = [];
+    for (const s of semesters) {
+      const live = s.id === activeId;
+      const snap = s.snapshot || {};
+      out.push({
+        id: s.id, name: s.name, startDate: s.startDate, createdAt: s.createdAt,
+        updatedAt: s.nameUpdatedAt || s.createdAt || '',
+        deleted: !!s.deleted,
+        tomb: { subjects: {}, days: {}, calendar: {}, all: '', ...(s.tomb || {}) },
+        subjects: live ? await DB.getAll('subjects') : (snap.subjects || []),
+        timetable: (live ? await DB.getAll('timetable') : (snap.timetable || [])).map(({ id, ...t }) => t),
+        attendance: live ? await DB.getAll('attendance') : (snap.attendance || []),
+        allocatedPeriods: live ? await DB.getMeta('allocatedPeriods', {}) : (snap.allocatedPeriods || {}),
+        allocUpdatedAt: s.allocUpdatedAt || '',
+        calendar: live ? await DB.getMeta('academicCalendar', {}) : (snap.academicCalendar || {}),
+      });
+    }
     return {
-      version: 2,
-      syncKey: syncConfig.syncKey,
-      timestamp: new Date().toISOString(),
+      version: 3,
       students: await DB.getAll('students'),
-      subjects: await DB.getAll('subjects'),
-      timetable: await DB.getAll('timetable'),
-      attendance: await DB.getAll('attendance'),
-      meta: {
-        classInfo: await DB.getMeta('classInfo', {}),
-        threshold: await DB.getMeta('threshold', 75),
-        allocatedPeriods: await DB.getMeta('allocatedPeriods', {}),
-        academicCalendar: await DB.getMeta('academicCalendar', {}),
-      },
+      studentsDeleted: await DB.getMeta('studentsDeleted', {}),
+      semesters: out,
+      current: await DB.getMeta('currentSemester', { id: activeId, updatedAt: '' }),
+      classInfo: await DB.getMeta('classInfo', {}),
+      threshold: await DB.getMeta('threshold', 75),
+      settingsUpdatedAt: await DB.getMeta('settingsUpdatedAt', ''),
     };
   }
 
-  // Additive merge — synchronizes students, subjects, timetable, attendance, and metadata
-  async function mergeRemoteData(remote) {
-    if (!remote) return 0;
-    let newCount = 0;
-
-    // Students
-    if (Array.isArray(remote.students)) {
-      const local = await DB.getAll('students');
-      const localMap = new Map(local.map(s => [s.id, s]));
-      for (const s of remote.students) {
-        const existing = localMap.get(s.id);
-        if (!existing) {
-          await DB.put('students', s);
-          newCount++;
-        } else {
-          let changed = false;
-          const merged = { ...existing };
-          if (s.name && s.name !== existing.name) { merged.name = s.name; changed = true; }
-          if (s.rollNo && s.rollNo !== existing.rollNo) { merged.rollNo = s.rollNo; changed = true; }
-          if (s.regNo && s.regNo !== existing.regNo) { merged.regNo = s.regNo; changed = true; }
-          if (s.active !== undefined && s.active !== existing.active) { merged.active = s.active; changed = true; }
-          if (changed) {
-            await DB.put('students', merged);
-            newCount++;
-          }
-        }
-      }
-    }
-
-    // Subjects
-    if (Array.isArray(remote.subjects)) {
-      const local = await DB.getAll('subjects');
-      const localMap = new Map(local.map(su => [su.code, su]));
-      for (const su of remote.subjects) {
-        const existing = localMap.get(su.code);
-        if (!existing) {
-          await DB.put('subjects', su);
-          newCount++;
-        } else if (su.name && (!existing.name || existing.name === existing.code)) {
-          await DB.put('subjects', { ...existing, name: su.name });
-          newCount++;
-        }
-      }
-    }
-
-    // Timetable
-    if (Array.isArray(remote.timetable) && remote.timetable.length > 0) {
-      const localTt = await DB.getAll('timetable');
-      if (localTt.length === 0) {
-        await DB.putMany('timetable', remote.timetable.map(t => {
-          const { id, ...rest } = t;
-          return rest;
-        }));
-        newCount += remote.timetable.length;
-      }
-    }
-
-    // Attendance — merge canonically; prefer newer updates
-    if (Array.isArray(remote.attendance)) {
-      if (remote.meta && remote.meta.attendanceClearedAt) {
-        const localClearedAt = await DB.getMeta('attendanceClearedAt', null);
-        if (!localClearedAt || remote.meta.attendanceClearedAt > localClearedAt) {
-          await DB.clearStore('attendance');
-          await DB.setMeta('attendanceClearedAt', remote.meta.attendanceClearedAt);
-          await DB.setMeta('lastImport', null);
-        }
-      }
-      const local = await DB.getAll('attendance');
-      const localMap = new Map();
-      for (const l of local) {
-        if (l.key) localMap.set(l.key, l);
-        const cKey = (typeof Norm !== 'undefined') ? Norm.makeKey(l.studentId, l.date, l.period, l.subjectCode) : l.key;
-        localMap.set(cKey, l);
-      }
-      for (const a of remote.attendance) {
-        const cKey = (typeof Norm !== 'undefined')
-          ? Norm.makeKey(a.studentId, a.date, a.period, a.subjectCode)
-          : a.key;
-        const canonRec = (typeof Norm !== 'undefined') ? {
-          ...a,
-          key: cKey,
-          studentId: Norm.studentId(a.studentId),
-          date: Norm.date(a.date),
-          period: Norm.period(a.period),
-          subjectCode: Norm.subjectCode(a.subjectCode),
-        } : a;
-        const existing = localMap.get(cKey) || (a.key ? localMap.get(a.key) : null);
-        if (!existing) {
-          await DB.put('attendance', canonRec);
-          localMap.set(cKey, canonRec);
-          newCount++;
-        } else {
-          const remoteTime = a.updatedAt || a.importedAt || '0';
-          const localTime = existing.updatedAt || existing.importedAt || '0';
-          if ((a.locked && !existing.locked) || (canonRec.status !== existing.status && remoteTime >= localTime)) {
-            if (existing.key && existing.key !== cKey) {
-              await DB.del('attendance', existing.key);
-            }
-            await DB.put('attendance', { ...existing, ...canonRec });
-            localMap.set(cKey, { ...existing, ...canonRec });
-            newCount++;
-          }
-        }
-      }
-      if (typeof Norm !== 'undefined') {
-        await Norm.cleanupAndMigrate(DB);
-      }
-    }
-
-    // Meta — classInfo, threshold, allocatedPeriods
-    if (remote.meta) {
-      if (remote.meta.allocatedPeriods) {
-        const localAlloc = await DB.getMeta('allocatedPeriods', {});
-        await DB.setMeta('allocatedPeriods', Object.assign({}, remote.meta.allocatedPeriods, localAlloc));
-      }
-      if (remote.meta.classInfo && Object.keys(remote.meta.classInfo).length > 0) {
-        const localClassInfo = await DB.getMeta('classInfo', {});
-        if (!localClassInfo || Object.keys(localClassInfo).length === 0 || !localClassInfo.className) {
-          await DB.setMeta('classInfo', remote.meta.classInfo);
-          newCount++;
-        }
-      }
-      if (remote.meta.threshold !== undefined) {
-        const localThreshold = await DB.getMeta('threshold', null);
-        if (localThreshold === null) {
-          await DB.setMeta('threshold', remote.meta.threshold);
-        }
-      }
-    }
-
-    return newCount;
-  }
-
-  // Main sync routine
-  async function syncNow() {
-    if (!_isFullyConfigured()) {
-      const msg = (!syncConfig.supabaseUrl || !syncConfig.supabaseAnonKey)
-        ? 'Please enter your Supabase URL and Anon Key in Settings first.'
-        : 'Please enter a Room Key in Settings first to sync with other devices.';
-      return { success: false, message: msg };
-    }
-    if (!navigator.onLine) {
-      status = 'offline';
-      notify();
-      return { success: false, message: 'Device is offline. Changes are saved locally.' };
-    }
-
-    status = 'syncing';
-    notify();
-
-    try {
-      // PULL
-      let mergedCount = 0;
-      try {
-        const remoteData = await _sbPull();
-        if (remoteData && remoteData.version) {
-          mergedCount = await mergeRemoteData(remoteData);
-        }
-      } catch (pullErr) {
-        console.warn('Sync pull error (will still push):', pullErr);
-        const s = String(pullErr);
-        if (s.includes('401') || s.includes('403')) {
-          status = 'error'; notify();
-          return { success: false, message: 'Auth error — check your Supabase URL and Anon Key.' };
-        }
-      }
-
-      // PUSH
-      const unified = await gatherLocalData();
-      await _sbPush(unified);
-
-      syncConfig.lastSync = new Date().toISOString();
-      await DB.setMeta('syncConfig', syncConfig);
-      status = 'synced';
-      notify();
-
-      if (mergedCount > 0) {
-        window.dispatchEvent(new CustomEvent('app:data-synced', { detail: { count: mergedCount } }));
-      }
-
+  async function apply(doc, viewId) {
+    const old = await DB.getMeta('semesters', []);
+    const live = doc.semesters.find((s) => s.id === viewId && !s.deleted)
+      || doc.semesters.find((s) => s.id === doc.current?.id && !s.deleted)
+      || doc.semesters.find((s) => !s.deleted);
+    const semesters = doc.semesters.map((s) => {
+      const prev = old.find((o) => o.id === s.id) || {};
       return {
-        success: true,
-        message: mergedCount > 0
-          ? 'Synced! ' + mergedCount + ' update(s) pulled from cloud.'
-          : 'Synced — already up to date.',
+        id: s.id, name: s.name, startDate: s.startDate, createdAt: s.createdAt,
+        nameUpdatedAt: s.updatedAt, deleted: s.deleted, tomb: s.tomb,
+        allocUpdatedAt: s.allocUpdatedAt,
+        summary: {
+          ...(prev.summary || {}),
+          subjectsCount: s.subjects.length,
+          attendanceCount: s.attendance.length,
+        },
+        snapshot: {
+          subjects: s.subjects, timetable: s.timetable, attendance: s.attendance,
+          allocatedPeriods: s.allocatedPeriods, academicCalendar: s.calendar,
+          lastImport: prev.snapshot?.lastImport || null,
+        },
       };
-    } catch (err) {
-      console.error('Sync failed:', err);
-      status = 'error';
-      notify();
-      const msg = String(err.message || err);
-      if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-        return { success: false, message: 'Network error — check your internet connection.' };
-      }
-      return { success: false, message: 'Sync error: ' + msg };
-    }
+    });
+
+    await DB.replaceAll('students', doc.students);
+    await DB.replaceAll('subjects', live ? live.subjects : []);
+    await DB.replaceAll('timetable', live ? live.timetable : []);
+    await DB.replaceAll('attendance', live ? live.attendance : []);
+    await DB.setMeta('allocatedPeriods', live ? live.allocatedPeriods : {});
+    await DB.setMeta('academicCalendar', live ? live.calendar : {});
+    await DB.setMeta('semesters', semesters);
+    await DB.setMeta('activeSemesterId', live ? live.id : null);
+    await DB.setMeta('currentSemester', doc.current);
+    await DB.setMeta('studentsDeleted', doc.studentsDeleted);
+    await DB.setMeta('classInfo', doc.classInfo);
+    await DB.setMeta('threshold', doc.threshold);
+    await DB.setMeta('settingsUpdatedAt', doc.settingsUpdatedAt);
+    await DB.setMeta('hasInitialized', true);
   }
 
-  // Auto-sync triggered on data changes
-  function autoSync() {
-    if (syncConfig.enabled && syncConfig.autoSync && navigator.onLine) {
-      syncNow().catch(err => console.warn('AutoSync background error:', err));
-    }
+  // ---- Public actions --------------------------------------------------
+  function friendly(err) {
+    const msg = String(err && err.message || err);
+    return /Failed to fetch|NetworkError/i.test(msg) ? 'No connection. Your changes are safe on this device.' : msg;
   }
 
-  // Background polling to keep multiple devices in sync automatically
-  function startPolling() {
-    if (pollInterval) clearInterval(pollInterval);
-    pollInterval = setInterval(() => {
-      if (document.visibilityState === 'visible' && _isFullyConfigured() && syncConfig.autoSync && navigator.onLine && status !== 'syncing') {
-        syncNow().catch(err => console.warn('Background sync poll error:', err));
-      }
-    }, 25000);
-  }
-
-  // Push local data directly without pulling first (avoids restoring deleted items)
-  async function pushNow() {
-    if (!_isFullyConfigured()) return { success: false, message: 'Sync not configured' };
-    if (!navigator.onLine) {
-      status = 'offline';
-      notify();
-      return { success: false, message: 'Device is offline' };
-    }
-    status = 'syncing';
-    notify();
-    try {
-      const unified = await gatherLocalData();
-      await _sbPush(unified);
-      syncConfig.lastSync = new Date().toISOString();
-      await DB.setMeta('syncConfig', syncConfig);
-      status = 'synced';
-      notify();
-      return { success: true };
-    } catch (err) {
-      console.warn('Sync push error:', err);
-      status = 'error';
-      notify();
-      return { success: false, message: String(err.message || err) };
-    }
-  }
-
-  // Push empty attendance state directly to cloud database to permanently clear records
-  async function pushClearedAttendance() {
-    if (!_isFullyConfigured()) return { success: false };
-    if (!navigator.onLine) return { success: false };
-    status = 'syncing';
-    notify();
-    try {
-      const unified = await gatherLocalData();
-      unified.attendance = [];
-      const now = new Date().toISOString();
-      unified.timestamp = now;
-      if (!unified.meta) unified.meta = {};
-      unified.meta.attendanceClearedAt = now;
-      unified.meta.lastImport = null;
-      await _sbPush(unified);
-      syncConfig.lastSync = now;
-      await DB.setMeta('syncConfig', syncConfig);
-      await DB.setMeta('attendanceClearedAt', now);
-      status = 'synced';
-      notify();
-      return { success: true };
-    } catch (err) {
-      console.warn('pushClearedAttendance error:', err);
-      status = 'error';
-      notify();
-      return { success: false };
-    }
-  }
-
-  // Factory reset: completely erase remote cloud data, stop timers, and reset sync configuration
-  async function factoryReset() {
-    if (pollInterval) {
-      clearInterval(pollInterval);
-      pollInterval = null;
-    }
-    if (syncConfig.syncKey && syncConfig.supabaseUrl) {
+  function syncNow() {
+    return exclusive(async () => {
+      if (!config.linked) return { success: false, message: 'Join or create a class first (Settings).' };
+      if (!navigator.onLine) { setStatus('offline'); return { success: false, message: 'Offline. Changes are saved on this device.' }; }
+      setStatus('syncing');
       try {
-        const base = syncConfig.supabaseUrl.replace(/\/$/, '');
-        const delUrl = base + '/rest/v1/sync_data?sync_key=eq.' + encodeURIComponent(syncConfig.syncKey);
-        const res = await fetch(delUrl, {
-          method: 'DELETE',
-          headers: _sbHeaders(),
-        });
-        if (!res.ok) {
-          // If DELETE method is blocked by Supabase RLS, overwrite with empty payload
-          await _sbPush({
-            version: 2,
-            syncKey: syncConfig.syncKey,
-            timestamp: new Date().toISOString(),
-            students: [],
-            subjects: [],
-            timetable: [],
-            attendance: [],
-            meta: {},
-          });
-        }
-      } catch (err) {
-        console.warn('Error clearing remote Supabase room data:', err);
-      }
-    }
-    syncConfig = { ...DEFAULTS };
-    status = 'unconfigured';
-    notify();
-  }
-
-  // Event listeners
-  function init() {
-    window.addEventListener('online', () => {
-      notify();
-      if (_isFullyConfigured() && syncConfig.autoSync) syncNow();
-    });
-    window.addEventListener('offline', () => {
-      status = 'offline';
-      notify();
-    });
-
-    // Auto-sync when returning to the app
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && _isFullyConfigured() && syncConfig.autoSync && navigator.onLine) {
-        syncNow().catch(err => console.warn('Visibility sync error:', err));
-      }
-    });
-    window.addEventListener('focus', () => {
-      if (_isFullyConfigured() && syncConfig.autoSync && navigator.onLine) {
-        syncNow().catch(err => console.warn('Focus sync error:', err));
-      }
-    });
-
-    // Capacitor native resume listener
-    if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
-      try {
-        window.Capacitor.Plugins.App.addListener('appStateChange', (state) => {
-          if (state && state.isActive && _isFullyConfigured() && syncConfig.autoSync && navigator.onLine) {
-            syncNow().catch(err => console.warn('Capacitor resume sync error:', err));
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const remote = await pull(config.syncKey);   // if this fails, nothing is pushed
+          if (!remote) throw new Error('Class not found in the cloud.');
+          const combine = config.pin ? SyncMerge.merge : SyncMerge.mergeMarks;
+          const local = await gather();
+          const merged = combine(local, remote.doc);
+          if (SyncMerge.canonical(merged) !== SyncMerge.canonical(remote.doc)) {
+            const res = await rpc('cr_push', { p_key: config.syncKey, p_rev: remote.rev, p_doc: merged, p_pin: config.pin || null });
+            if (res.conflict) continue;
+            if (res.error) throw new Error(res.error);
+            lastRemote = { key: config.syncKey, rev: res.rev, doc: merged };
           }
-        });
-      } catch (e) { /* ignore */ }
-    }
-
-    startPolling();
-    loadConfig();
+          // Re-read so that anything saved while we were on the network is kept
+          const latestLocal = await gather();
+          const result = combine(latestLocal, merged);
+          const changed = SyncMerge.canonical(result) !== SyncMerge.canonical(latestLocal);
+          if (changed) {
+            let viewId = await DB.getMeta('activeSemesterId', null);
+            // Follow the class into a new semester unless this device is browsing an old one
+            if (viewId === latestLocal.current?.id) viewId = result.current?.id;
+            await apply(result, viewId);
+          }
+          await saveConfig({ lastSync: new Date().toISOString() });
+          setStatus('synced');
+          if (changed) window.dispatchEvent(new CustomEvent('app:data-synced'));
+          return { success: true, message: changed ? 'Synced. New changes downloaded.' : 'Synced. Up to date.' };
+        }
+        throw new Error('Others are saving right now. Try again in a moment.');
+      } catch (err) {
+        console.warn('Sync failed:', err);
+        setStatus('error');
+        return { success: false, message: friendly(err) };
+      }
+    });
   }
 
-  return {
-    init,
-    getStatus,
-    loadConfig,
-    saveConfig,
-    syncNow,
-    sync: syncNow,
-    pushNow,
-    pushClearedAttendance,
-    factoryReset,
-    autoSync,
-    onStatusChange,
-  };
+  function createClass(key, pin) {
+    return exclusive(async () => {
+      try {
+        const doc = await gather();
+        if (!doc.current?.updatedAt) doc.current = { id: await DB.getMeta('activeSemesterId', null), updatedAt: new Date().toISOString() };
+        const clean = SyncMerge.merge(doc, doc);
+        const res = await rpc('cr_create', { p_key: key.trim(), p_pin: pin, p_doc: clean });
+        if (res.error) return { success: false, message: res.error };
+        await apply(clean, clean.current.id);
+        await saveConfig({ syncKey: key.trim(), pin, linked: true, lastSync: new Date().toISOString() });
+        setStatus('synced');
+        return { success: true, message: 'Class created. Share the Room Key, keep the CR PIN to yourself.' };
+      } catch (err) {
+        return { success: false, message: friendly(err) };
+      }
+    });
+  }
+
+  async function unlockCR(pin) {
+    try {
+      if (!(await rpc('cr_pin_ok', { p_key: config.syncKey, p_pin: pin }))) {
+        return { success: false, message: 'Wrong PIN. After 5 wrong tries, wait 15 minutes.' };
+      }
+      await saveConfig({ pin });
+      return { success: true, message: 'CR access unlocked on this device.' };
+    } catch (err) {
+      return { success: false, message: friendly(err) };
+    }
+  }
+
+  function joinClass(key) {
+    return exclusive(async () => {
+      try {
+        const remote = await pull(key.trim());
+        if (!remote) return { success: false, message: 'No class found for that Room Key. Check the spelling.' };
+        // Keep a copy of what was on this device, in case joining was a mistake
+        await DB.setMeta('beforeJoinBackup', await gather());
+        await apply(remote.doc, remote.doc.current?.id);
+        await saveConfig({ syncKey: key.trim(), pin: '', linked: true, lastSync: new Date().toISOString() });
+        setStatus('synced');
+        return { success: true, message: 'Joined your class.' };
+      } catch (err) {
+        return { success: false, message: friendly(err) };
+      }
+    });
+  }
+
+  // Unlinks this device only. It never deletes the class data in the cloud.
+  async function leaveClass() {
+    await saveConfig({ syncKey: '', pin: '', linked: false, lastSync: null });
+    lastRemote = null;
+  }
+
+  function autoSync() {
+    if (config.linked && config.autoSync && navigator.onLine) syncNow();
+  }
+
+  async function init() {
+    window.addEventListener('online', autoSync);
+    window.addEventListener('offline', () => setStatus('offline'));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoSync(); });
+    pollInterval = setInterval(() => { if (document.visibilityState === 'visible') autoSync(); }, 10000);
+    await loadConfig();
+    autoSync();
+  }
+
+  function reset() {
+    config = blank();
+    lastRemote = null;
+    setStatus('unconfigured');
+  }
+
+  return { init, getStatus, loadConfig, saveConfig, syncNow, autoSync, unlockCR, createClass, joinClass, leaveClass, reset, exclusive, onStatusChange };
 })();
 
-// Expose to window so app.js window.SyncEngine checks work.
 window.SyncEngine = SyncEngine;
-

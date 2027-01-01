@@ -953,3 +953,43 @@ button:disabled, .btn:disabled {
     transition: none !important;
   }
 }
+
+/* Sync status line on Home */
+.sync-line { display:block; width:100%; min-height:44px; margin:0 0 10px; padding:10px 14px; text-align:left;
+  font:inherit; font-size:13px; color:var(--text); background:var(--card); border:1px solid var(--card-border); border-radius:var(--radius-sm); }
+.sync-line[data-state="unconfigured"], .sync-line[data-state="error"] { border-color:var(--warn); background:var(--warn-soft); }
+
+/* Whole row is the control: tap to switch Present / Absent */
+button.mark-row { display:flex; align-items:center; gap:12px; width:100%; min-height:56px; padding:8px 4px;
+  font:inherit; color:inherit; text-align:left; background:none; border:0; border-bottom:1px solid var(--card-border); cursor:pointer; }
+button.mark-row:last-child { border-bottom:0; }
+button.mark-row .mark-name { flex:1; min-width:0; font-weight:600; font-size:14px; }
+.status-pill { min-width:76px; padding:6px 10px; border-radius:999px; text-align:center; font-size:12.5px; font-weight:700;
+  background:var(--present-soft); color:var(--present); }
+button.mark-row[aria-pressed="true"] .status-pill { background:var(--absent); color:#fff; }
+
+/* Keep pop-up messages clear of the Save bar */
+body:has(.sticky-save-bar) #toast-container { bottom: calc(var(--nav-h) + 88px); }
+
+/* Classmates see marking and reports; CR-only controls are hidden */
+body.member [data-action="add-student"],
+body.member [data-action="edit-student"],
+body.member [data-action="delete-student"],
+body.member [data-action="add-subject"],
+body.member [data-action="edit-subject"],
+body.member [data-action="delete-subject"],
+body.member [data-action="set-allocated-periods"],
+body.member [data-action="edit-timetable-slot"],
+body.member [data-action="swap-date-period"],
+body.member [data-action="add-date-period"],
+body.member [data-action="open-new-semester-modal"],
+body.member [data-action="delete-semester"],
+body.member [data-action="save-calendar-status"],
+body.member [data-action="remove-calendar-status"],
+body.member [data-action="clear-day-attendance"],
+body.member [data-action="prompt-clear-attendance"],
+body.member [data-action="save-class-info"],
+body.member [data-action="toggle-lock"],
+body.member a[href="#/import"],
+body.member a[href="#/ai-scan-timetable"],
+body.member a[href="#/backup"] { display:none !important; }

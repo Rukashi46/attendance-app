@@ -855,13 +855,13 @@ const Importer = (() => {
       const fullName = (existing && existing.name) || timetableByCode.get(Norm.subjectCode(code)) || code;
       return { code, name: fullName };
     });
-    await DB.putMany('subjects', subjRecords);
+    await DB.putMany('subjects', subjRecords.map((x) => ({ ...x, updatedAt: new Date().toISOString() })));
 
     // 3. Timetable
     const ttEntriesToSave = (analysis.timetable && (analysis.timetable.allEntries || analysis.timetable.entries)) || [];
     if (ttEntriesToSave.length > 0) {
       await DB.clearStore('timetable');
-      await DB.putMany('timetable', ttEntriesToSave.map((e) => ({ ...e })));
+      await DB.putMany('timetable', ttEntriesToSave.map((e) => ({ ...e, updatedAt: new Date().toISOString() })));
     }
 
     // 4. Attendance: canonical writes

@@ -4,3 +4,4 @@ ios/
 www/lib/xlsx.full.min.js
 *.log
 .DS_Store
+*.apk
