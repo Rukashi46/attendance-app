@@ -85,16 +85,23 @@ const Render = (() => {
 
   function uiIcon(name) {
     const icons = {
-      back: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
-      plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
-      search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
-      calendar: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
-      chart: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>',
-      alert: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>',
-      upload: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
-      shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
-      settings: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
-      chevron: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>',
+      back: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+      plus: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+      search: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+      calendar: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
+      chart: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-6"/></svg>',
+      alert: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>',
+      upload: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
+      shield: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+      settings: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+      chevron: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>',
+      sun: '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+      sunset: '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 10V2M4.93 10.93l1.41 1.41M2 18h2M20 18h2M19.07 10.93l-1.41 1.41M22 22H2M16 18a4 4 0 0 0-8 0"/></svg>',
+      sparkles: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/><path d="M5 3v4M3 5h4M19 17v4M17 19h4"/></svg>',
+      camera: '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
+      zap: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+      layers: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+      clock: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
     };
     return icons[name] || '';
   }
@@ -208,11 +215,11 @@ const Render = (() => {
         }
         return `
         <div class="row" style="margin-bottom:10px;gap:8px">
-          <button class="btn sm" data-action="go-mark-session" data-date="${d.todayIso}" data-session="morning" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px">
-            🌅 Morning (${morningCount})
+          <button class="btn sm" data-action="go-mark-session" data-date="${d.todayIso}" data-session="morning" style="flex:1">
+            ${uiIcon('sun')} <span>Morning (${morningCount})</span>
           </button>
-          <button class="btn sm" data-action="go-mark-session" data-date="${d.todayIso}" data-session="afternoon" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px">
-            🌇 Afternoon (${afternoonCount})
+          <button class="btn sm" data-action="go-mark-session" data-date="${d.todayIso}" data-session="afternoon" style="flex:1">
+            ${uiIcon('sunset')} <span>Afternoon (${afternoonCount})</span>
           </button>
         </div>
 
@@ -581,8 +588,8 @@ const Render = (() => {
       <input type="date" id="mark-date" value="${d.date}" max="${d.today}" />
       <div class="row between" style="margin:6px 0 12px;align-items:center">
         <span class="small muted">Day: <b>${esc(d.dayName)}</b></span>
-        <a href="#/calendar/${d.date}" class="small" style="text-decoration:none;font-weight:600;color:var(--primary);display:inline-flex;align-items:center;gap:4px">
-          📅 Change Day Status (Leave / Exam) &rarr;
+        <a href="#/calendar/${d.date}" class="small" style="text-decoration:none;font-weight:600;color:var(--accent);display:inline-flex;align-items:center;gap:5px">
+          ${uiIcon('calendar')} <span>Day Status (Leave / Exam)</span>
         </a>
       </div>
 
@@ -609,14 +616,19 @@ const Render = (() => {
         </div>
       </div>
       ` : `
-      <div class="section-title">Session Bulk Marking · ${esc(d.dayName)}</div>
+      <div class="section-title">Session Bulk Marking &middot; ${esc(d.dayName)}</div>
       <div class="grid-2">
-        <div class="card glow" style="padding:14px">
-          <div class="row between">
-            <div style="font-weight:700;font-size:15px">🌅 Morning</div>
+        <div class="session-card">
+          <div class="session-card-head">
+            <div class="row" style="gap:8px">
+              <span class="session-icon">${uiIcon('sun')}</span>
+              <div>
+                <div style="font-weight:700;font-size:14.5px">Morning</div>
+                <div class="sub" style="margin-top:0">${morningClasses.length} class(es) &middot; P1–P4</div>
+              </div>
+            </div>
             ${morningDone ? `<span class="badge present">Done</span>` : ''}
           </div>
-          <div class="sub" style="margin:4px 0 10px">${morningClasses.length} class(es) &middot; P1–P4</div>
           <div style="display:flex;flex-direction:column;gap:6px">
             <button class="btn sm primary block" data-action="go-mark-session" data-date="${d.date}" data-session="morning">
               Mark Morning
@@ -627,12 +639,17 @@ const Render = (() => {
           </div>
         </div>
 
-        <div class="card glow" style="padding:14px">
-          <div class="row between">
-            <div style="font-weight:700;font-size:15px">🌇 Afternoon</div>
+        <div class="session-card">
+          <div class="session-card-head">
+            <div class="row" style="gap:8px">
+              <span class="session-icon afternoon">${uiIcon('sunset')}</span>
+              <div>
+                <div style="font-weight:700;font-size:14.5px">Afternoon</div>
+                <div class="sub" style="margin-top:0">${afternoonClasses.length} class(es) &middot; P5–P8</div>
+              </div>
+            </div>
             ${afternoonDone ? `<span class="badge present">Done</span>` : ''}
           </div>
-          <div class="sub" style="margin:4px 0 10px">${afternoonClasses.length} class(es) &middot; P5–P8</div>
           <div style="display:flex;flex-direction:column;gap:6px">
             <button class="btn sm primary block" data-action="go-mark-session" data-date="${d.date}" data-session="afternoon">
               Mark Afternoon
@@ -689,9 +706,11 @@ const Render = (() => {
   function markPeriod(d) {
     const isNoClass = d.calendarEvent && Norm.isNoClassDay(d.calendarEvent.type);
     const calMeta = isNoClass ? Norm.getCalendarTypeMeta(d.calendarEvent.type) : null;
+    const pCount = d.rows.filter(r => r.status === 'P').length;
+    const aCount = d.rows.length - pCount;
     return `
     ${topbar(`${d.subjectName} · P${d.period}`, { back: true })}
-    <div class="content">
+    <div class="content has-sticky-bar">
       ${isNoClass ? `
       <div class="card glow" style="border-left:4px solid ${calMeta.color};margin-bottom:12px;padding:12px">
         <div class="row between" style="align-items:center">
@@ -727,22 +746,27 @@ const Render = (() => {
           </div>
         </div>`).join('')}
       </div>
-      <div class="btn-row" style="margin-top:16px">
-        <button class="btn primary block" data-action="save-period">Save attendance</button>
-      </div>
-      <div class="btn-row" style="margin-top:10px">
+      <div class="btn-row" style="margin-top:12px">
         <button class="btn ${d.locked?'':'danger'} block" data-action="toggle-lock">${d.locked ? 'Unlock period' : 'Lock period'}</button>
       </div>
+    </div>
+    <div class="sticky-save-bar">
+      <div class="live-counts" id="mark-live-counts">
+        <span class="badge present">${pCount} P</span>
+        <span class="badge absent">${aCount} A</span>
+      </div>
+      <button class="btn primary" data-action="save-period" style="flex:1">Save attendance</button>
     </div>`;
   }
 
   function markSession(d) {
     const isMorning = d.session === 'morning';
     const title = isMorning ? 'Morning Session (P1–P4)' : 'Afternoon Session (P5–P8)';
-    const icon = isMorning ? '🌅' : '🌇';
+    const pCount = d.rows.filter(r => r.status === 'P').length;
+    const aCount = d.rows.length - pCount;
     return `
-    ${topbar(`${icon} ${title}`, { back: true })}
-    <div class="content">
+    ${topbar(title, { back: true })}
+    <div class="content has-sticky-bar">
       <div class="card" style="margin-bottom:12px">
         <div class="row between">
           <span class="muted small">${esc(fmtDate(d.date))} &middot; ${esc(d.dayName)}</span>
@@ -774,10 +798,13 @@ const Render = (() => {
           </div>
         </div>`).join('')}
       </div>
-
-      <div class="btn-row" style="margin-top:16px">
-        <button class="btn primary block" data-action="save-session">Save ${isMorning ? 'Morning' : 'Afternoon'} Attendance (${d.classes.length} Classes)</button>
+    </div>
+    <div class="sticky-save-bar">
+      <div class="live-counts" id="mark-live-counts">
+        <span class="badge present">${pCount} P</span>
+        <span class="badge absent">${aCount} A</span>
       </div>
+      <button class="btn primary" data-action="save-session" style="flex:1">Save ${isMorning ? 'Morning' : 'Afternoon'} (${d.classes.length})</button>
     </div>`;
   }
 
@@ -1549,20 +1576,26 @@ const Render = (() => {
     ${topbar('AI Timetable & Subject Scan', { back: true })}
     <div class="content">
       <div class="card glow" style="padding:14px 16px">
-        <div class="name" style="font-size:15px">✨ Scan Timetable Image or Text</div>
-        <div class="sub" style="margin-top:4px">Upload a photo/screenshot of your college timetable (or paste text). AI will automatically extract all <b>subjects</b> and <b>weekly periods</b>.</div>
+        <div class="row" style="gap:8px">
+          <span style="color:var(--accent);display:inline-flex">${uiIcon('sparkles')}</span>
+          <div class="name" style="font-size:15px">Scan Timetable Image or Text</div>
+        </div>
+        <div class="sub" style="margin-top:4px">Upload a photo or screenshot of your college timetable (or paste text). AI extracts all <b>subjects</b> and <b>weekly periods</b>.</div>
       </div>
 
       <div class="card">
         <label style="margin-top:0">1. Timetable Photo / Screenshot</label>
         <input type="file" id="tt-scan-file" accept="image/*" style="display:none" />
-        <button class="btn block" data-action="trigger-tt-scan-file" style="border-style:dashed;padding:18px 14px;flex-direction:column;gap:6px">
-          <span style="font-size:22px">📷</span>
+        <button class="btn block" data-action="trigger-tt-scan-file" style="border-style:dashed;padding:18px 14px;flex-direction:column;gap:8px">
+          <span style="color:var(--accent);display:inline-flex">${uiIcon('camera')}</span>
           <span>${d.imageName ? `Selected: ${esc(d.imageName)}` : 'Tap to Take Photo or Upload Timetable Image'}</span>
         </button>
         ${d.imagePreviewUrl ? `
         <div style="margin-top:10px;text-align:center">
           <img src="${d.imagePreviewUrl}" alt="Timetable preview" style="max-width:100%;max-height:220px;border-radius:12px;border:1px solid var(--card-border)" />
+          <div style="margin-top:8px">
+            <button class="btn sm ghost" data-action="clear-tt-scan-image" style="color:var(--text-dim)">Remove Image</button>
+          </div>
         </div>` : ''}
 
         <label>2. Or Paste Timetable Text / Notes <span class="muted" style="font-weight:400">(optional)</span></label>
@@ -1574,9 +1607,15 @@ const Render = (() => {
         <label>4. Gemini API Key <span class="muted" style="font-weight:400">(required for image scan)</span></label>
         <input id="tt-scan-gemini-key" type="password" value="${esc(geminiKey)}" placeholder="AIzaSy..." />
 
+        ${d.error ? `<div class="error-banner" role="alert">${esc(d.error)}</div>` : ''}
+
         <div class="btn-row" style="margin-top:14px">
-          <button class="btn primary block" data-action="run-ai-tt-scan">✨ Scan with Gemini AI</button>
-          <button class="btn block" data-action="run-offline-tt-parse">⚡ Parse Text</button>
+          <button class="btn primary block" data-action="run-ai-tt-scan" ${d.loading ? 'disabled' : ''}>
+            ${d.loading ? '<span class="spinner"></span> Scanning...' : `${uiIcon('sparkles')} <span>Scan with Gemini AI</span>`}
+          </button>
+          <button class="btn block" data-action="run-offline-tt-parse" ${d.loading ? 'disabled' : ''}>
+            ${uiIcon('zap')} <span>Parse Text</span>
+          </button>
         </div>
       </div>
 
@@ -1737,22 +1776,39 @@ const Render = (() => {
 
   // ---------------- More / Import / Settings ----------------
   function more() {
-    const items = [
-      { href: '#/semesters', icon: 'calendar', title: 'Semesters', sub: 'Switch semester or start new semester & timetable' },
-      { href: '#/timetable', icon: 'calendar', title: 'Timetable', sub: 'Edit weekly schedule, Seminar, Library & labs' },
-      { href: '#/monthly', icon: 'chart', title: 'Monthly Attendance Stats', sub: 'Month-by-month attendance & defaulters' },
-      { href: '#/reports', icon: 'chart', title: 'Reports & Export', sub: 'Subject table, PNG cards & Excel/CSV' },
-      { href: '#/calendar', icon: 'calendar', title: 'Academic Calendar', sub: 'Holidays, leaves & internal exams' },
-      { href: '#/low-attendance', icon: 'alert', title: 'Low Attendance', sub: 'Students below target threshold' },
-      { href: '#/import', icon: 'upload', title: 'Import / Re-sync Excel', sub: 'Master register or AI text paste' },
-      { href: '#/backup', icon: 'shield', title: 'Backup & Restore', sub: 'Export or restore JSON database' },
-      { href: '#/settings', icon: 'settings', title: 'Settings', sub: 'Theme, cloud sync, class info & reset' },
+    const groups = [
+      {
+        title: 'Academic',
+        items: [
+          { href: '#/semesters', icon: 'layers', title: 'Semesters', sub: 'Switch semester or start new semester & timetable' },
+          { href: '#/timetable', icon: 'clock', title: 'Timetable', sub: 'Edit weekly schedule, Seminar, Library & labs' },
+          { href: '#/calendar', icon: 'calendar', title: 'Academic Calendar', sub: 'Holidays, leaves & internal exams' },
+        ],
+      },
+      {
+        title: 'Analytics & Reports',
+        items: [
+          { href: '#/monthly', icon: 'chart', title: 'Monthly Attendance Stats', sub: 'Month-by-month attendance & defaulters' },
+          { href: '#/reports', icon: 'chart', title: 'Reports & Export', sub: 'Subject table, PNG cards & Excel/CSV' },
+          { href: '#/low-attendance', icon: 'alert', title: 'Low Attendance', sub: 'Students below target threshold' },
+        ],
+      },
+      {
+        title: 'Data & App',
+        items: [
+          { href: '#/import', icon: 'upload', title: 'Import / Re-sync Excel', sub: 'Master register or AI text paste' },
+          { href: '#/backup', icon: 'shield', title: 'Backup & Restore', sub: 'Export or restore JSON database' },
+          { href: '#/settings', icon: 'settings', title: 'Settings', sub: 'Theme, cloud sync, class info & reset' },
+        ],
+      },
     ];
     return `
     ${topbar('More')}
     <div class="content">
-      <div class="card" style="padding:6px 14px">
-        ${items.map(it => `
+      ${groups.map((g, idx) => `
+      <div class="section-title" style="${idx === 0 ? 'margin-top:4px' : ''}">${g.title}</div>
+      <div class="card" style="padding:4px 14px">
+        ${g.items.map(it => `
         <a href="${it.href}" class="more-item">
           <div class="more-icon">${uiIcon(it.icon)}</div>
           <div style="flex:1;min-width:0">
@@ -1761,7 +1817,7 @@ const Render = (() => {
           </div>
           <span class="muted">${uiIcon('chevron')}</span>
         </a>`).join('')}
-      </div>
+      </div>`).join('')}
     </div>`;
   }
 

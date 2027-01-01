@@ -1067,8 +1067,111 @@ const Importer = (() => {
     return [...parsedStudents.values()];
   }
 
+  function extractJsonPayload(rawText, expectedStart) {
+    const cleaned = String(rawText || '').replace(/```json\s*|```/gi, '').trim();
+    try {
+      return JSON.parse(cleaned);
+    } catch (_) {
+      const openChar = expectedStart || (cleaned.includes('{') ? '{' : '[');
+      const closeChar = openChar === '{' ? '}' : ']';
+      const start = cleaned.indexOf(openChar);
+      const end = cleaned.lastIndexOf(closeChar);
+      if (start !== -1 && end > start) {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      }
+      throw new Error('Gemini returned an invalid JSON format. Please try again.');
+    }
+  }
+
+  function parseGeminiErrorMessage(status, errBody) {
+    try {
+      const parsed = JSON.parse(errBody);
+      if (parsed && parsed.error && parsed.error.message) {
+        return `Gemini API (${status}): ${parsed.error.message}`;
+      }
+    } catch (_) {}
+    return `Gemini API error (${status}): ${errBody || 'Request failed'}`;
+  }
+
+  async function discoverGeminiModels(cleanKey) {
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`);
+      if (!res.ok) return [];
+      const data = await res.json();
+      const list = Array.isArray(data.models) ? data.models : [];
+      return list
+        .filter(m => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+        .map(m => String(m.name || '').replace(/^models\//, ''))
+        .filter(Boolean)
+        .sort((a, b) => {
+          const score = (id) => (id.includes('flash') ? 0 : id.includes('pro') ? 1 : 2);
+          return score(a) - score(b);
+        });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function requestGeminiContent(apiKey, parts, { temperature = 0.1, responseMimeType = 'application/json' } = {}) {
+    const cleanKey = String(apiKey || '').trim();
+    if (!cleanKey) throw new Error('Gemini API key is required');
+
+    const preferredModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-latest'];
+    const tried = new Set();
+    let lastErr = null;
+
+    async function tryModels(modelList) {
+      for (const model of modelList) {
+        if (!model || tried.has(model)) continue;
+        tried.add(model);
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+        let res;
+        try {
+          res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: { temperature, responseMimeType },
+            }),
+          });
+        } catch (netErr) {
+          throw new Error('Network error reaching Gemini API. Check your internet connection.');
+        }
+
+        if (!res.ok) {
+          const errBody = await res.text();
+          lastErr = new Error(parseGeminiErrorMessage(res.status, errBody));
+          const lower = errBody.toLowerCase();
+          const isModelMissing = res.status === 404 || (res.status === 400 && (lower.includes('not found') || lower.includes('not supported') || lower.includes('deprecated')));
+          if (isModelMissing) continue;
+          throw lastErr;
+        }
+
+        const data = await res.json();
+        const replyText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!replyText) {
+          const blockReason = data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason;
+          throw new Error(blockReason ? `Gemini returned no content (${blockReason})` : 'Gemini returned an empty response');
+        }
+        return replyText;
+      }
+      return null;
+    }
+
+    const firstAttempt = await tryModels(preferredModels);
+    if (firstAttempt !== null) return firstAttempt;
+
+    // Fallback: query available models for this API key in case model IDs changed
+    const discovered = await discoverGeminiModels(cleanKey);
+    const secondAttempt = await tryModels(discovered);
+    if (secondAttempt !== null) return secondAttempt;
+
+    throw lastErr || new Error('No compatible Gemini model was found for this API key.');
+  }
+
   async function callGeminiAI(apiKey, text, studentsList, targetDate) {
-    if (!apiKey) throw new Error('Gemini API key is required');
+    if (!apiKey || !String(apiKey).trim()) throw new Error('Gemini API key is required');
     const roster = studentsList.map(s => `${s.rollNo || ''} - ${s.name}`).join('\n');
     const prompt = `You are an accurate attendance assistant.
 Target Date: ${targetDate}.
@@ -1088,23 +1191,8 @@ Respond ONLY with a JSON array in this exact schema, no markdown wrapping, no ex
   { "rollNo": "1", "name": "ANCY P", "fn": "P", "an": "P" }
 ]`;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-      }),
-    });
-    if (!res.ok) {
-      const errBody = await res.text();
-      throw new Error(`Gemini API error (${res.status}): ${errBody}`);
-    }
-    const data = await res.json();
-    const replyText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!replyText) throw new Error('Empty response from Gemini API');
-    return JSON.parse(replyText);
+    const replyText = await requestGeminiContent(apiKey, [{ text: prompt }], { temperature: 0.1, responseMimeType: 'application/json' });
+    return extractJsonPayload(replyText, '[');
   }
 
   function convertAIToAttendanceRecords(aiParsedStudents, targetDate, timetableEntries = [], existingSubjects = []) {
@@ -1207,54 +1295,31 @@ Instructions:
       parts.push({ inlineData: { mimeType: mimeType || 'image/jpeg', data: imageBase64 } });
     }
 
-    const models = ['gemini-2.0-flash', 'gemini-1.5-flash'];
-    let lastErr = null;
-    for (const model of models) {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
-        }),
-      });
-      if (!res.ok) {
-        const errBody = await res.text();
-        lastErr = new Error(`Gemini API error (${res.status}): ${errBody}`);
-        if (res.status === 404) continue;
-        throw lastErr;
-      }
-      const data = await res.json();
-      const replyText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!replyText) throw new Error('Gemini returned an empty response');
-      const cleaned = replyText.replace(/```json|```/gi, '').trim();
-      const parsed = JSON.parse(cleaned);
-      const validDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      const subjects = Array.isArray(parsed.subjects) ? parsed.subjects
-        .filter(s => s && s.code)
-        .map(s => ({ code: String(s.code).trim().toUpperCase(), name: String(s.name || s.code).trim() })) : [];
-      const subjMap = new Map(subjects.map(s => [s.code, s.name]));
-      const timetable = Array.isArray(parsed.timetable) ? parsed.timetable
-        .filter(t => t && validDays.includes(t.day) && Number(t.period) >= 1 && Number(t.period) <= 8 && t.code)
-        .map(t => {
-          const code = String(t.code).trim().toUpperCase();
-          const name = String(t.subject || subjMap.get(code) || code).trim();
-          if (!subjMap.has(code)) {
-            subjMap.set(code, name);
-            subjects.push({ code, name });
-          }
-          return {
-            day: t.day,
-            period: parseInt(t.period, 10),
-            time: String(t.time || '').trim(),
-            code,
-            subject: name,
-          };
-        }) : [];
-      return { subjects, timetable };
-    }
-    throw lastErr || new Error('Gemini scan failed');
+    const replyText = await requestGeminiContent(apiKey, parts, { temperature: 0.1, responseMimeType: 'application/json' });
+    const parsed = extractJsonPayload(replyText, '{');
+    const validDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const subjects = Array.isArray(parsed.subjects) ? parsed.subjects
+      .filter(s => s && s.code)
+      .map(s => ({ code: String(s.code).trim().toUpperCase(), name: String(s.name || s.code).trim() })) : [];
+    const subjMap = new Map(subjects.map(s => [s.code, s.name]));
+    const timetable = Array.isArray(parsed.timetable) ? parsed.timetable
+      .filter(t => t && validDays.includes(t.day) && Number(t.period) >= 1 && Number(t.period) <= 8 && t.code)
+      .map(t => {
+        const code = String(t.code).trim().toUpperCase();
+        const name = String(t.subject || subjMap.get(code) || code).trim();
+        if (!subjMap.has(code)) {
+          subjMap.set(code, name);
+          subjects.push({ code, name });
+        }
+        return {
+          day: t.day,
+          period: parseInt(t.period, 10),
+          time: String(t.time || '').trim(),
+          code,
+          subject: name,
+        };
+      }) : [];
+    return { subjects, timetable };
   }
 
   function parseTimetableTextOffline(text, existingSubjects = []) {

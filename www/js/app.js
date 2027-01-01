@@ -1302,6 +1302,12 @@
             b.className = b.dataset.status === status ? (status === 'P' ? 'on p' : 'on a') : '';
           });
         }
+        const countsEl = document.getElementById('mark-live-counts');
+        if (countsEl) {
+          const p = markSessionState.rows.filter(r => r.status === 'P').length;
+          const a = markSessionState.rows.length - p;
+          countsEl.innerHTML = `<span class="badge present">${p} P</span><span class="badge absent">${a} A</span>`;
+        }
       }
       return;
     }
@@ -1468,6 +1474,12 @@
             b.className = b.dataset.status === row.status ? (row.status === 'P' ? 'on p' : 'on a') : '';
           });
         }
+        const countsEl = document.getElementById('mark-live-counts');
+        if (countsEl) {
+          const p = markPeriodState.rows.filter(r => r.status === 'P').length;
+          const a = markPeriodState.rows.length - p;
+          countsEl.innerHTML = `<span class="badge present">${p} P</span><span class="badge absent">${a} A</span>`;
+        }
       }
       return;
     }
@@ -1556,14 +1568,30 @@
       if (inp) inp.click();
       return;
     }
+    if (action === 'clear-tt-scan-image') {
+      const textEl = document.getElementById('tt-scan-text');
+      const dateEl = document.getElementById('tt-scan-effective-date');
+      const keyEl = document.getElementById('tt-scan-gemini-key');
+      if (textEl) ttScanState.text = textEl.value;
+      if (dateEl && dateEl.value) ttScanState.effectiveDate = dateEl.value;
+      if (keyEl) ttScanState.geminiKey = keyEl.value.trim();
+      ttScanState.imageBase64 = '';
+      ttScanState.mimeType = '';
+      ttScanState.imageName = '';
+      ttScanState.imagePreviewUrl = '';
+      ttScanState.error = '';
+      viewAITimetableScan();
+      return;
+    }
     if (action === 'run-ai-tt-scan') {
+      if (ttScanState.loading) return;
       const textEl = document.getElementById('tt-scan-text');
       const dateEl = document.getElementById('tt-scan-effective-date');
       const keyEl = document.getElementById('tt-scan-gemini-key');
       ttScanState.text = textEl ? textEl.value : ttScanState.text;
       ttScanState.effectiveDate = (dateEl && dateEl.value) ? dateEl.value : todayIso();
       let apiKey = keyEl ? keyEl.value.trim() : '';
-      if (!apiKey && typeof localStorage !== 'undefined') apiKey = localStorage.getItem('gemini_api_key') || '';
+      if (!apiKey && typeof localStorage !== 'undefined') apiKey = (localStorage.getItem('gemini_api_key') || '').trim();
       if (!apiKey) {
         apiKey = await openPromptModal({
           title: 'Google Gemini API Key',
@@ -1571,15 +1599,19 @@
           placeholder: 'AIzaSy...',
           numeric: false,
         });
+        apiKey = (apiKey || '').trim();
         if (apiKey && keyEl) keyEl.value = apiKey;
       }
       if (!apiKey) { showToast('Gemini API key is required for AI scan.', 'error'); return; }
+      ttScanState.geminiKey = apiKey;
       if (typeof localStorage !== 'undefined') localStorage.setItem('gemini_api_key', apiKey);
       if (!ttScanState.imageBase64 && (!ttScanState.text || !ttScanState.text.trim())) {
         showToast('Upload a timetable image or paste timetable text first.', 'error');
         return;
       }
-      showToast('Scanning timetable with Gemini AI...', 'info', 4000);
+      ttScanState.loading = true;
+      ttScanState.error = '';
+      viewAITimetableScan();
       try {
         const res = await Importer.scanTimetableWithAI({
           apiKey,
@@ -1594,10 +1626,14 @@
           exists: cache.subjects.some((ex) => Norm.isSameSubject(ex.code, s.code, cache.subjects, [])),
         }));
         ttScanState.result = res;
-        viewAITimetableScan();
+        ttScanState.error = '';
         showToast(`Detected ${res.subjects.length} subjects & ${res.timetable.length} timetable slots!`, 'success');
       } catch (err) {
-        showToast('AI scan error: ' + err.message, 'error');
+        ttScanState.error = err.message || 'Unknown error during Gemini scan';
+        showToast('AI scan error: ' + ttScanState.error, 'error', 4500);
+      } finally {
+        ttScanState.loading = false;
+        viewAITimetableScan();
       }
       return;
     }
@@ -2174,7 +2210,10 @@ This cannot be undone.`,
         showToast('Please paste attendance text first', 'error');
         return;
       }
-      showToast('Calling Gemini AI...', 'success');
+      if (btn.disabled) return;
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Scanning with Gemini...';
       try {
         const rawJson = await Importer.callGeminiAI(apiKey, text, cache.students, targetDate);
         const parsedMap = new Map();
@@ -2198,7 +2237,10 @@ This cannot be undone.`,
         }
         showToast(`Gemini AI parsed ${importUIState.aiParsedStudents.length} students!`, 'success');
       } catch (err) {
-        showToast('Gemini AI error: ' + err.message, 'error');
+        showToast('Gemini AI error: ' + err.message, 'error', 4500);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
       }
       return;
     }
@@ -2493,15 +2535,60 @@ This cannot be undone.`,
     if (e.target.id === 'tt-scan-file') {
       const file = e.target.files[0];
       if (!file) return;
+      // Preserve form inputs before re-rendering
+      const textEl = document.getElementById('tt-scan-text');
+      const dateEl = document.getElementById('tt-scan-effective-date');
+      const keyEl = document.getElementById('tt-scan-gemini-key');
+      if (textEl) ttScanState.text = textEl.value;
+      if (dateEl && dateEl.value) ttScanState.effectiveDate = dateEl.value;
+      if (keyEl) ttScanState.geminiKey = keyEl.value.trim();
+
+      const inferMime = (name, type) => {
+        if (type && type.startsWith('image/') && type !== 'image/heic' && type !== 'image/heif') return type;
+        const lower = String(name || '').toLowerCase();
+        if (lower.endsWith('.png')) return 'image/png';
+        if (lower.endsWith('.webp')) return 'image/webp';
+        return 'image/jpeg';
+      };
+
       const reader = new FileReader();
       reader.onload = () => {
-        const dataUrl = String(reader.result || '');
-        const commaIdx = dataUrl.indexOf(',');
-        ttScanState.imageBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
-        ttScanState.mimeType = file.type || 'image/jpeg';
-        ttScanState.imageName = file.name;
-        ttScanState.imagePreviewUrl = dataUrl;
-        viewAITimetableScan();
+        const rawDataUrl = String(reader.result || '');
+        const fallbackMime = inferMime(file.name, file.type);
+        const img = new Image();
+        img.onload = () => {
+          const MAX_DIM = 1600;
+          let { width, height } = img;
+          let finalDataUrl = rawDataUrl;
+          let finalMime = fallbackMime;
+          if (width > MAX_DIM || height > MAX_DIM || file.size > 1500000) {
+            const scale = Math.min(1, MAX_DIM / Math.max(width, height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(width * scale);
+            canvas.height = Math.round(height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            finalDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            finalMime = 'image/jpeg';
+          }
+          const commaIdx = finalDataUrl.indexOf(',');
+          ttScanState.imageBase64 = commaIdx >= 0 ? finalDataUrl.slice(commaIdx + 1) : '';
+          ttScanState.mimeType = finalMime;
+          ttScanState.imageName = file.name;
+          ttScanState.imagePreviewUrl = finalDataUrl;
+          ttScanState.error = '';
+          viewAITimetableScan();
+        };
+        img.onerror = () => {
+          const commaIdx = rawDataUrl.indexOf(',');
+          ttScanState.imageBase64 = commaIdx >= 0 ? rawDataUrl.slice(commaIdx + 1) : '';
+          ttScanState.mimeType = fallbackMime;
+          ttScanState.imageName = file.name;
+          ttScanState.imagePreviewUrl = rawDataUrl;
+          ttScanState.error = '';
+          viewAITimetableScan();
+        };
+        img.src = rawDataUrl;
       };
       reader.readAsDataURL(file);
       return;
