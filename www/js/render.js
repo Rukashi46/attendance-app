@@ -2062,6 +2062,10 @@ const Render = (() => {
         <div class="name">Room Key: ${esc(sc.syncKey)}</div>
         <div class="sub" style="margin:4px 0 12px">${esc(lastSyncLabel)}</div>
         <button class="btn primary block" data-action="share-class">Invite classmates</button>
+        ${sc.pin ? `<p class="small muted" style="margin:10px 0 0">You have CR access on this device.</p>` : `
+        <label for="cr-pin">CR PIN</label>
+        <input id="cr-pin" type="password" autocomplete="off" />
+        <button class="btn block" style="margin-top:8px" data-action="unlock-cr">Unlock CR access</button>`}
         <div class="btn-row" style="margin-top:8px">
           <button class="btn block" data-action="sync-now">Sync now</button>
           <button class="btn block" data-action="leave-class">Stop syncing</button>
@@ -2070,6 +2074,8 @@ const Render = (() => {
         <label for="sync-key">Room Key</label>
         <input id="sync-key" value="${esc(sc.syncKey || '')}" autocomplete="off" autocapitalize="off" spellcheck="false" />
         <button class="btn primary block" style="margin-top:12px" data-action="join-class">Join class</button>
+        <label for="cr-pin">CR PIN (only to create a class)</label>
+        <input id="cr-pin" type="password" autocomplete="new-password" />
         <button class="btn block" style="margin-top:8px" data-action="create-class">Create class from this device</button>`}
       </div>
 

@@ -1,19 +1,18 @@
 /* ---------------------------------------------------------------------
- * Cloud sync (Supabase REST, table `sync_data`).
+ * Class sync through Supabase database functions (see supabase/setup.sql).
  *
- * A device is "linked" to a class in one of two explicit ways:
- *   createClass(key) - publish this device's data as the class data
- *   joinClass(key)   - replace this device's data with the class data
- * Only a linked device syncs. Each sync is pull -> merge -> write back,
- * and the write only succeeds if nobody else wrote in between.
+ * A device is "linked" to a class by creating it (CR) or joining it.
+ * Devices holding the CR PIN may change anything; others may only mark.
+ * Each sync is pull -> merge -> push, and a push is refused if someone
+ * else saved in between.
  * ------------------------------------------------------------------- */
 const SyncEngine = (() => {
   const URL_BASE = 'https://dnslnjlpkshmaiwkbjuu.supabase.co';
   const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRuc2xuamxwa3NobWFpd2tianV1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAwNTAxNTUsImV4cCI6MjEwNTYyNjE1NX0.pv1x2Rqe0eFuODCeqcG2Sgbn17ZYZq2WNioGRd6MidM';
-  // A separate row per format, so devices still on the old app cannot overwrite it
-  const rowKey = (key) => key + '::v3';
 
-  let config = { syncKey: '', linked: false, autoSync: true, lastSync: null };
+  const blank = () => ({ syncKey: '', pin: '', linked: false, autoSync: true, lastSync: null });
+  let config = blank();
+  let lastRemote = null;   // { key, rev, doc } so unchanged data is not downloaded again
   let status = 'unconfigured';
   let listeners = [];
   let pollInterval = null;
@@ -33,6 +32,7 @@ const SyncEngine = (() => {
       linked: config.linked,
       lastSync: config.lastSync,
       syncKey: config.syncKey,
+      isCR: !config.linked || !!config.pin,
     };
   }
   function setStatus(s) { status = s; listeners.forEach((fn) => fn(getStatus())); }
@@ -40,8 +40,10 @@ const SyncEngine = (() => {
   async function loadConfig() {
     const saved = (await DB.getMeta('syncConfig', null)) || {};
     config = {
+      ...blank(),
       syncKey: (saved.syncKey || '').trim(),
-      linked: !!saved.linked,
+      pin: saved.pin || '',
+      linked: !!saved.linked && !!saved.v4,
       autoSync: saved.autoSync !== false,
       lastSync: saved.lastSync || null,
     };
@@ -50,46 +52,29 @@ const SyncEngine = (() => {
   }
   async function saveConfig(patch) {
     config = { ...config, ...patch };
-    await DB.setMeta('syncConfig', config);
+    await DB.setMeta('syncConfig', { ...config, v4: true });
     setStatus(config.linked ? status : 'unconfigured');
   }
 
   // ---- Supabase --------------------------------------------------------
-  function headers(prefer) {
-    return {
-      'Content-Type': 'application/json',
-      apikey: ANON_KEY,
-      Authorization: 'Bearer ' + ANON_KEY,
-      Prefer: prefer || 'return=minimal',
-    };
+  async function rpc(name, args) {
+    const res = await fetch(`${URL_BASE}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: 'Bearer ' + ANON_KEY },
+      body: JSON.stringify(args),
+      cache: 'no-store',
+    });
+    if (res.status === 404) throw new Error('Cloud sync is not set up yet. Run supabase/setup.sql in Supabase.');
+    if (!res.ok) throw new Error('Cloud request failed (' + res.status + ')');
+    return res.json();
   }
-  const rowUrl = (key) => `${URL_BASE}/rest/v1/sync_data?sync_key=eq.${encodeURIComponent(rowKey(key))}`;
 
   async function pull(key) {
-    const res = await fetch(rowUrl(key) + '&select=payload,updated_at', { headers: headers(), cache: 'no-store' });
-    if (!res.ok) throw new Error('Could not read class data (' + res.status + ')');
-    const rows = await res.json();
-    return rows[0] ? { doc: rows[0].payload, rev: rows[0].updated_at } : null;
-  }
-
-  // Returns false if another device wrote first
-  async function push(key, doc, rev) {
-    const now = new Date().toISOString();
-    if (rev === null) {
-      const res = await fetch(`${URL_BASE}/rest/v1/sync_data`, {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ sync_key: rowKey(key), payload: doc, updated_at: now }),
-      });
-      if (res.status === 409) return false;
-      if (!res.ok) throw new Error('Could not save class data (' + res.status + ')');
-      return true;
-    }
-    const res = await fetch(rowUrl(key) + '&updated_at=eq.' + encodeURIComponent(rev), {
-      method: 'PATCH', headers: headers('return=representation'),
-      body: JSON.stringify({ payload: doc, updated_at: now }),
-    });
-    if (!res.ok) throw new Error('Could not save class data (' + res.status + ')');
-    return (await res.json()).length > 0;
+    const cached = lastRemote && lastRemote.key === key ? lastRemote : null;
+    const out = await rpc('cr_pull', { p_key: key, p_rev: cached ? cached.rev : 0 });
+    if (!out) return null;
+    lastRemote = { key, rev: out.rev, doc: out.doc || cached.doc };
+    return lastRemote;
   }
 
   // ---- IndexedDB <-> class document -----------------------------------
@@ -179,15 +164,19 @@ const SyncEngine = (() => {
       try {
         for (let attempt = 0; attempt < 4; attempt++) {
           const remote = await pull(config.syncKey);   // if this fails, nothing is pushed
-          if (!remote) throw new Error('Class data is missing in the cloud. Create the class again.');
+          if (!remote) throw new Error('Class not found in the cloud.');
+          const combine = config.pin ? SyncMerge.merge : SyncMerge.mergeMarks;
           const local = await gather();
-          const merged = SyncMerge.merge(local, remote.doc);
+          const merged = combine(local, remote.doc);
           if (SyncMerge.canonical(merged) !== SyncMerge.canonical(remote.doc)) {
-            if (!(await push(config.syncKey, merged, remote.rev))) continue;
+            const res = await rpc('cr_push', { p_key: config.syncKey, p_rev: remote.rev, p_doc: merged, p_pin: config.pin || null });
+            if (res.conflict) continue;
+            if (res.error) throw new Error(res.error);
+            lastRemote = { key: config.syncKey, rev: res.rev, doc: merged };
           }
           // Re-read so that anything saved while we were on the network is kept
           const latestLocal = await gather();
-          const result = SyncMerge.merge(latestLocal, merged);
+          const result = combine(latestLocal, merged);
           const changed = SyncMerge.canonical(result) !== SyncMerge.canonical(latestLocal);
           if (changed) {
             let viewId = await DB.getMeta('activeSemesterId', null);
@@ -209,24 +198,34 @@ const SyncEngine = (() => {
     });
   }
 
-  async function checkRoom(key) {
-    return !!(await pull(key.trim()));
-  }
-
-  function createClass(key) {
+  function createClass(key, pin) {
     return exclusive(async () => {
       try {
         const doc = await gather();
         if (!doc.current?.updatedAt) doc.current = { id: await DB.getMeta('activeSemesterId', null), updatedAt: new Date().toISOString() };
-        if (!(await push(key.trim(), doc, null))) return { success: false, message: 'That Room Key already has a class. Join it, or pick another key.' };
-        await DB.setMeta('currentSemester', doc.current);
-        await saveConfig({ syncKey: key.trim(), linked: true, lastSync: new Date().toISOString() });
+        const clean = SyncMerge.merge(doc, doc);
+        const res = await rpc('cr_create', { p_key: key.trim(), p_pin: pin, p_doc: clean });
+        if (res.error) return { success: false, message: res.error };
+        await apply(clean, clean.current.id);
+        await saveConfig({ syncKey: key.trim(), pin, linked: true, lastSync: new Date().toISOString() });
         setStatus('synced');
-        return { success: true, message: 'Class created. Share the Room Key with your classmates.' };
+        return { success: true, message: 'Class created. Share the Room Key, keep the CR PIN to yourself.' };
       } catch (err) {
         return { success: false, message: friendly(err) };
       }
     });
+  }
+
+  async function unlockCR(pin) {
+    try {
+      if (!(await rpc('cr_pin_ok', { p_key: config.syncKey, p_pin: pin }))) {
+        return { success: false, message: 'Wrong PIN. After 5 wrong tries, wait 15 minutes.' };
+      }
+      await saveConfig({ pin });
+      return { success: true, message: 'CR access unlocked on this device.' };
+    } catch (err) {
+      return { success: false, message: friendly(err) };
+    }
   }
 
   function joinClass(key) {
@@ -237,7 +236,7 @@ const SyncEngine = (() => {
         // Keep a copy of what was on this device, in case joining was a mistake
         await DB.setMeta('beforeJoinBackup', await gather());
         await apply(remote.doc, remote.doc.current?.id);
-        await saveConfig({ syncKey: key.trim(), linked: true, lastSync: new Date().toISOString() });
+        await saveConfig({ syncKey: key.trim(), pin: '', linked: true, lastSync: new Date().toISOString() });
         setStatus('synced');
         return { success: true, message: 'Joined your class.' };
       } catch (err) {
@@ -248,7 +247,8 @@ const SyncEngine = (() => {
 
   // Unlinks this device only. It never deletes the class data in the cloud.
   async function leaveClass() {
-    await saveConfig({ syncKey: '', linked: false, lastSync: null });
+    await saveConfig({ syncKey: '', pin: '', linked: false, lastSync: null });
+    lastRemote = null;
   }
 
   function autoSync() {
@@ -259,17 +259,18 @@ const SyncEngine = (() => {
     window.addEventListener('online', autoSync);
     window.addEventListener('offline', () => setStatus('offline'));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoSync(); });
-    pollInterval = setInterval(() => { if (document.visibilityState === 'visible') autoSync(); }, 25000);
+    pollInterval = setInterval(() => { if (document.visibilityState === 'visible') autoSync(); }, 10000);
     await loadConfig();
     autoSync();
   }
 
   function reset() {
-    config = { syncKey: '', linked: false, autoSync: true, lastSync: null };
+    config = blank();
+    lastRemote = null;
     setStatus('unconfigured');
   }
 
-  return { init, getStatus, loadConfig, saveConfig, syncNow, autoSync, checkRoom, createClass, joinClass, leaveClass, reset, exclusive, onStatusChange };
+  return { init, getStatus, loadConfig, saveConfig, syncNow, autoSync, unlockCR, createClass, joinClass, leaveClass, reset, exclusive, onStatusChange };
 })();
 
 window.SyncEngine = SyncEngine;

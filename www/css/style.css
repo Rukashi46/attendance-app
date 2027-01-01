@@ -970,3 +970,26 @@ button.mark-row[aria-pressed="true"] .status-pill { background:var(--absent); co
 
 /* Keep pop-up messages clear of the Save bar */
 body:has(.sticky-save-bar) #toast-container { bottom: calc(var(--nav-h) + 88px); }
+
+/* Classmates see marking and reports; CR-only controls are hidden */
+body.member [data-action="add-student"],
+body.member [data-action="edit-student"],
+body.member [data-action="delete-student"],
+body.member [data-action="add-subject"],
+body.member [data-action="edit-subject"],
+body.member [data-action="delete-subject"],
+body.member [data-action="set-allocated-periods"],
+body.member [data-action="edit-timetable-slot"],
+body.member [data-action="swap-date-period"],
+body.member [data-action="add-date-period"],
+body.member [data-action="open-new-semester-modal"],
+body.member [data-action="delete-semester"],
+body.member [data-action="save-calendar-status"],
+body.member [data-action="remove-calendar-status"],
+body.member [data-action="clear-day-attendance"],
+body.member [data-action="prompt-clear-attendance"],
+body.member [data-action="save-class-info"],
+body.member [data-action="toggle-lock"],
+body.member a[href="#/import"],
+body.member a[href="#/ai-scan-timetable"],
+body.member a[href="#/backup"] { display:none !important; }

@@ -107,6 +107,22 @@ const SyncMerge = (() => {
     };
   }
 
+  // What a classmate (no CR PIN) may contribute: marks only. Everything else
+  // comes from the cloud, and locked marks stay as they are.
+  function mergeMarks(local, cloud) {
+    const base = merge(cloud, cloud);
+    return {
+      ...base,
+      semesters: base.semesters.map((c) => {
+        const mine = local.semesters.find((s) => s.id === c.id);
+        if (!mine || c.deleted) return c;
+        const locked = new Map(c.attendance.filter((r) => r.locked).map((r) => [r.key, r]));
+        const merged = mergeSemester({ ...c, attendance: mine.attendance }, c);
+        return { ...c, attendance: merged.attendance.map((r) => locked.get(r.key) || r) };
+      }),
+    };
+  }
+
   // Order-independent JSON, used to tell whether anything really changed
   function canonical(v) {
     if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
@@ -117,7 +133,7 @@ const SyncMerge = (() => {
     return JSON.stringify(v ?? null);
   }
 
-  return { merge, canonical };
+  return { merge, mergeMarks, canonical };
 })();
 
 if (typeof window !== 'undefined') window.SyncMerge = SyncMerge;

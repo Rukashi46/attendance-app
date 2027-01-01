@@ -267,7 +267,7 @@
     applyTheme();
     if (!_syncStarted) {
       _syncStarted = true;
-      SyncEngine.onStatusChange(paintSyncStatus);
+      SyncEngine.onStatusChange((s) => { paintSyncStatus(s); paintRole(); });
       window.addEventListener('app:data-synced', async () => {
         const hash = location.hash || '#/dashboard';
         // Never redraw over something the user is filling in
@@ -397,6 +397,7 @@
       view().innerHTML = Render.join();
       return;
     }
+    paintRole();
     setActiveNav(navKeyForHash(hash));
     for (const [re, handler] of routes) {
       const m = hash.match(re);
@@ -1121,6 +1122,18 @@
     if (window.SyncEngine) SyncEngine.autoSync();
   }
 
+  // Changes that need the CR PIN once a class is shared
+  const CR_ONLY = new Set([
+    'add-student', 'edit-student', 'save-student', 'delete-student',
+    'add-subject', 'edit-subject', 'save-subject', 'delete-subject', 'set-allocated-periods',
+    'edit-timetable-slot', 'swap-date-period', 'add-date-period', 'save-timetable-slot', 'clear-timetable-slot', 'commit-ai-tt-scan',
+    'open-new-semester-modal', 'create-semester', 'delete-semester',
+    'save-calendar-status', 'remove-calendar-status', 'clear-day-attendance', 'prompt-clear-attendance',
+    'commit-import', 'backup-import-trigger', 'set-threshold-default', 'save-class-info', 'toggle-lock',
+  ]);
+  const isCR = () => SyncEngine.getStatus().isCR;
+  function paintRole() { document.body.classList.toggle('member', !isCR()); }
+
   async function handleClick(e) {
     // Backdrop click-outside-to-close: only when the backdrop element itself
     // (not a descendant like the card, image, or a button inside it) is the
@@ -1133,6 +1146,10 @@
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
     const action = btn.dataset.action;
+    if (CR_ONLY.has(action) && !isCR()) {
+      showToast('Only the CR can change this. Unlock with the CR PIN in Settings.', 'warn');
+      return;
+    }
 
     if (action === 'back') { goBack(); return; }
 
@@ -1191,6 +1208,8 @@
       const key = (document.getElementById('sync-key')?.value || '').trim();
       if (key.length < 4) { showToast('Enter a Room Key of at least 4 characters.', 'error'); return; }
       const creating = action === 'create-class';
+      const pin = (document.getElementById('cr-pin')?.value || '').trim();
+      if (creating && (key.length < 8 || pin.length < 6)) { showToast('Use a Room Key of 8+ characters and a CR PIN of 6+.', 'error'); return; }
       if (!creating && cache.students.length) {
         const ok = await openConfirmModal({
           title: 'Replace data on this device?',
@@ -1209,10 +1228,19 @@
         if (!ok) return;
       }
       btn.disabled = true;
-      const res = await SyncEngine[creating ? 'createClass' : 'joinClass'](key);
+      const res = await (creating ? SyncEngine.createClass(key, pin) : SyncEngine.joinClass(key));
       btn.disabled = false;
       showToast(res.message, res.success ? 'success' : 'error', 5000);
       if (res.success) location.hash = '#/dashboard';
+      await dispatch();
+      return;
+    }
+
+    if (action === 'unlock-cr') {
+      const pin = (document.getElementById('cr-pin')?.value || '').trim();
+      if (!pin) { showToast('Enter the CR PIN.', 'error'); return; }
+      const res = await SyncEngine.unlockCR(pin);
+      showToast(res.message, res.success ? 'success' : 'error');
       await dispatch();
       return;
     }
@@ -1435,6 +1463,7 @@
 
     if (action === 'toggle-row') {
       if (markPeriodState.locked) {
+        if (!isCR()) { showToast('This period is locked by the CR.', 'warn'); return; }
         const ok = await openConfirmModal({ title: 'Period is locked', message: 'This period is locked. Edit attendance anyway?', confirmLabel: 'Edit anyway' });
         if (!ok) return;
         markPeriodState.locked = false;
@@ -1451,6 +1480,7 @@
     }
     if (action === 'mark-all') {
       if (markPeriodState.locked) {
+        if (!isCR()) { showToast('This period is locked by the CR.', 'warn'); return; }
         const ok = await openConfirmModal({
           title: 'Period is locked',
           message: 'This period is locked. Edit attendance anyway?',
@@ -2544,7 +2574,7 @@ This cannot be undone.`,
       }
       return;
     }
-    if (e.target.id === 'backup-file') {
+    if (e.target.id === 'backup-file' && isCR()) {
       const file = e.target.files[0];
       if (!file) return;
       const ok = await openConfirmModal({

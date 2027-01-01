@@ -15,17 +15,21 @@ export attendance from your phone.
 
 ## Class sync
 
-1. On the device with the correct data: **Settings > Class sync > Create class**.
-2. Everyone else opens the app and enters the same Room Key under **Join class**.
-   Joining replaces the data on that device.
-3. Changes sync on save, when the app is reopened and every 25 seconds.
+**One-time setup:** in Supabase, open SQL Editor, paste `supabase/setup.sql`
+and run it.
 
-All devices must run version 1.2.0 or later. Older versions sync to a separate
-row, so their changes do not reach the class.
+1. On the device with the correct data: **Settings > Class sync**, enter a Room
+   Key (8+ characters) and a CR PIN (6+), then **Create class**.
+2. Classmates enter the Room Key under **Join class**. They can mark attendance
+   and view reports. Joining replaces the data on their device.
+3. Another CR device can unlock full access with the CR PIN in Settings.
 
-**Security:** there are no user accounts. Anyone with the Room Key can read and
-change the class data. Use a long, hard-to-guess key and restrict the
-`sync_data` table with Supabase Row Level Security.
+Changes sync on save, when the app is reopened and every 10 seconds.
+Unchanged data is not downloaded again.
+
+**Security:** the database enforces the CR PIN, and the table cannot be read
+directly. Anyone with the Room Key can still view the class data and change
+unlocked marks. Lock periods to stop changes.
 
 ## Setup
 
